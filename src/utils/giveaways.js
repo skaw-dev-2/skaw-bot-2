@@ -63,14 +63,25 @@ export async function saveGiveaway(client, guildId, giveawayData) {
             );
         }
 
-        const key = giveawayKey(guildId);
-        const giveaways = await getGuildGiveaways(client, guildId);
+        const postgresDb = client.db.db;
+        if (client.db.getConnectionType?.() === 'postgresql'
+            && typeof postgresDb?.upsertGiveaway === 'function') {
+            const saved = await postgresDb.upsertGiveaway(guildId, giveawayData);
+            if (!saved) {
+                logger.warn(`PostgreSQL rejected giveaway upsert: ${giveawayData.messageId}`);
+                return false;
+            }
+        } else {
+            const key = giveawayKey(guildId);
+            const giveaways = await getGuildGiveaways(client, guildId);
+            const giveawayMap = arrayToGiveawayMap(giveaways);
+            giveawayMap[giveawayData.messageId] = giveawayData;
+            const saved = await client.db.set(key, giveawayMap);
+            if (saved === false) {
+                return false;
+            }
+        }
 
-        const giveawayMap = arrayToGiveawayMap(giveaways);
-        giveawayMap[giveawayData.messageId] = giveawayData;
-        
-        await client.db.set(key, giveawayMap);
-        
         logger.debug(`Saved giveaway ${giveawayData.messageId} in guild ${guildId}`);
         return true;
     } catch (error) {
@@ -98,19 +109,31 @@ export async function deleteGiveaway(client, guildId, messageId) {
             );
         }
 
+        const postgresDb = client.db.db;
+        if (client.db.getConnectionType?.() === 'postgresql'
+            && typeof postgresDb?.deleteGiveaway === 'function') {
+            const deleted = await postgresDb.deleteGiveaway(guildId, messageId);
+            if (deleted) {
+                logger.debug(`Deleted giveaway ${messageId} from guild ${guildId}`);
+            }
+            return deleted;
+        }
+
         const key = giveawayKey(guildId);
         const giveaways = await getGuildGiveaways(client, guildId);
-
         const giveawayMap = arrayToGiveawayMap(giveaways);
-        
+
         if (!giveawayMap[messageId]) {
             logger.debug(`Giveaway not found for deletion: ${messageId} in guild ${guildId}`);
             return false;
         }
-        
+
         delete giveawayMap[messageId];
-        await client.db.set(key, giveawayMap);
-        
+        const saved = await client.db.set(key, giveawayMap);
+        if (saved === false) {
+            return false;
+        }
+
         logger.debug(`Deleted giveaway ${messageId} from guild ${guildId}`);
         return true;
     } catch (error) {

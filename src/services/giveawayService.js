@@ -226,8 +226,15 @@ export function selectWinners(participants, winnerCount, fixedWinners = [], blac
     const blacklistedIds = new Set(
         Array.isArray(blacklistedUsers) ? blacklistedUsers.map(String) : []
     );
+    const uniqueFixedWinners = Array.isArray(fixedWinners)
+        ? [...new Set(fixedWinners.map(String).filter(Boolean))]
+        : [];
+    const eligibleFixedWinners = uniqueFixedWinners
+        .filter(userId => !blacklistedIds.has(userId))
+        .slice(0, winnerCount);
+    const fixedWinnerIds = new Set(eligibleFixedWinners);
     const eligibleParticipants = uniqueParticipants.filter(
-        userId => !blacklistedIds.has(userId)
+        userId => !blacklistedIds.has(userId) && !fixedWinnerIds.has(userId)
     );
 
     if (!Number.isInteger(winnerCount) || winnerCount < 1) {
@@ -239,23 +246,18 @@ export function selectWinners(participants, winnerCount, fixedWinners = [], blac
         );
     }
 
-    if (eligibleParticipants.length === 0) {
+    const availableWinnerCount = eligibleFixedWinners.length + eligibleParticipants.length;
+    if (availableWinnerCount === 0) {
         return [];
     }
 
-    const requested = Math.min(winnerCount, eligibleParticipants.length);
+    const requested = Math.min(winnerCount, availableWinnerCount);
 
     try {
-        // Fixed winners are subject to the same blacklist as random winners.
-        const validFixedWinners = Array.isArray(fixedWinners)
-            ? [...new Set(fixedWinners.map(String))]
-                .filter(userId => eligibleParticipants.includes(userId))
-                .slice(0, requested)
-            : [];
-
-        const randomPool = eligibleParticipants.filter(
-            userId => !validFixedWinners.includes(userId)
-        );
+        // Configured fixed winners are selected first, even if they did not press Join.
+        // Blacklisted IDs are never eligible, including fixed winners.
+        const validFixedWinners = eligibleFixedWinners.slice(0, requested);
+        const randomPool = eligibleParticipants;
 
         const randomWinnerCount = requested - validFixedWinners.length;
         const shuffled = [...randomPool];
@@ -302,25 +304,30 @@ export function selectRerollWinners(
     const blacklistedIds = new Set(
         Array.isArray(blacklistedUsers) ? blacklistedUsers.map(String) : []
     );
+    const fixedCandidates = Array.isArray(fixedWinners)
+        ? [...new Set(fixedWinners.map(String).filter(Boolean))]
+            .filter(userId => !previousWinners.has(userId) && !blacklistedIds.has(userId))
+        : [];
     const eligibleParticipants = uniqueParticipants.filter(
         userId => !previousWinners.has(userId) && !blacklistedIds.has(userId)
     );
+    const candidatePool = [...new Set([...eligibleParticipants, ...fixedCandidates])];
 
-    if (eligibleParticipants.length < winnerCount) {
+    if (candidatePool.length < winnerCount) {
         throw new TitanBotError(
             'Insufficient eligible participants for giveaway reroll',
             ErrorTypes.VALIDATION,
-            `Only ${eligibleParticipants.length} eligible participant(s) remain after excluding previous winners and blacklisted users. You requested ${winnerCount} new winner(s).`,
+            `Only ${candidatePool.length} eligible participant(s) remain after excluding previous winners and blacklisted users. You requested ${winnerCount} new winner(s).`,
             {
                 participantCount: uniqueParticipants.length,
-                eligibleParticipantCount: eligibleParticipants.length,
+                eligibleParticipantCount: candidatePool.length,
                 winnersRequested: winnerCount,
                 blacklistedParticipantCount: uniqueParticipants.filter(id => blacklistedIds.has(id)).length,
             }
         );
     }
 
-    return selectWinners(eligibleParticipants, winnerCount, fixedWinners, blacklistedUsers);
+    return selectWinners(candidatePool, winnerCount, fixedCandidates, blacklistedUsers);
 }
 
 export function isUserRateLimited(userId, giveawayId) {

@@ -616,6 +616,68 @@ class PostgreSQLDatabase {
         }
     }
 
+    async upsertGiveaway(guildId, giveawayData) {
+        if (!this.isAvailable() || !guildId || !giveawayData?.messageId) {
+            return false;
+        }
+
+        const endValue = giveawayData.endsAt ?? giveawayData.endTime ?? null;
+        let endsAt = null;
+        if (endValue !== null && endValue !== undefined) {
+            const numericTimestamp = typeof endValue === 'number' || /^\\d+$/.test(String(endValue));
+            const parsedDate = new Date(numericTimestamp ? Number(endValue) : endValue);
+            endsAt = Number.isNaN(parsedDate.getTime()) ? null : parsedDate;
+        }
+
+        const connection = await this.pool.connect();
+        try {
+            await connection.query('BEGIN');
+            await connection.query(
+                `INSERT INTO ${pgConfig.tables.guilds} (id, created_at)
+                 VALUES ($1, CURRENT_TIMESTAMP)
+                 ON CONFLICT (id) DO NOTHING`,
+                [guildId]
+            );
+            await connection.query(
+                `INSERT INTO ${pgConfig.tables.giveaways}
+                    (guild_id, message_id, data, ends_at)
+                 VALUES ($1, $2, $3, $4)
+                 ON CONFLICT (guild_id, message_id)
+                 DO UPDATE SET
+                    data = EXCLUDED.data,
+                    ends_at = EXCLUDED.ends_at,
+                    updated_at = CURRENT_TIMESTAMP`,
+                [guildId, String(giveawayData.messageId), giveawayData, endsAt]
+            );
+            await connection.query('COMMIT');
+            return true;
+        } catch (error) {
+            await connection.query('ROLLBACK').catch(() => {});
+            logger.error(`Error upserting giveaway ${giveawayData.messageId}:`, error);
+            return false;
+        } finally {
+            connection.release();
+        }
+    }
+
+    async deleteGiveaway(guildId, messageId) {
+        if (!this.isAvailable() || !guildId || !messageId) {
+            return false;
+        }
+
+        try {
+            const result = await this.pool.query(
+                `DELETE FROM ${pgConfig.tables.giveaways}
+                 WHERE guild_id = $1 AND message_id = $2`,
+                [guildId, String(messageId)]
+            );
+            return result.rowCount > 0;
+        } catch (error) {
+            logger.error(`Error deleting giveaway ${messageId}:`, error);
+            return false;
+        }
+    }
+
     async getStructuredData(parsedKey, defaultValue) {
         try {
             switch (parsedKey.type) {
@@ -764,31 +826,55 @@ class PostgreSQLDatabase {
                     }
                     return true;
                 
-                case 'guild_giveaways':
+                case 'guild_giveaways': {
                     await this.pool.query(
-                        `INSERT INTO ${pgConfig.tables.guilds} (id, created_at) 
-                         VALUES ($1, CURRENT_TIMESTAMP) 
+                        `INSERT INTO ${pgConfig.tables.guilds} (id, created_at)
+                         VALUES ($1, CURRENT_TIMESTAMP)
                          ON CONFLICT (id) DO NOTHING`,
                         [parsedKey.guildId]
                     );
-                    
-                    await this.pool.query(`DELETE FROM ${pgConfig.tables.giveaways} WHERE guild_id = $1`, [parsedKey.guildId]);
 
                     const giveaways = Array.isArray(value)
                         ? value
                         : (value && typeof value === 'object' ? Object.values(value) : []);
+                    const savedMessageIds = [];
 
                     for (const giveaway of giveaways) {
                         if (!giveaway?.messageId) {
                             continue;
                         }
+                        const endValue = giveaway.endsAt ?? giveaway.endTime ?? null;
+                        const numericTimestamp = typeof endValue === 'number' || /^\\d+$/.test(String(endValue ?? ''));
+                        const parsedEnd = endValue == null ? null : new Date(numericTimestamp ? Number(endValue) : endValue);
+                        const endsAt = parsedEnd && !Number.isNaN(parsedEnd.getTime()) ? parsedEnd : null;
+
                         await this.pool.query(
-                            `INSERT INTO ${pgConfig.tables.giveaways} (guild_id, message_id, data, ends_at) 
-                             VALUES ($1, $2, $3, $4)`,
-                            [parsedKey.guildId, giveaway.messageId, giveaway, giveaway.endsAt ? new Date(giveaway.endsAt) : null]
+                            `INSERT INTO ${pgConfig.tables.giveaways} (guild_id, message_id, data, ends_at)
+                             VALUES ($1, $2, $3, $4)
+                             ON CONFLICT (guild_id, message_id)
+                             DO UPDATE SET
+                                data = EXCLUDED.data,
+                                ends_at = EXCLUDED.ends_at,
+                                updated_at = CURRENT_TIMESTAMP`,
+                            [parsedKey.guildId, String(giveaway.messageId), giveaway, endsAt]
+                        );
+                        savedMessageIds.push(String(giveaway.messageId));
+                    }
+
+                    if (savedMessageIds.length > 0) {
+                        await this.pool.query(
+                            `DELETE FROM ${pgConfig.tables.giveaways}
+                             WHERE guild_id = $1 AND NOT (message_id = ANY($2::varchar[]))`,
+                            [parsedKey.guildId, savedMessageIds]
+                        );
+                    } else {
+                        await this.pool.query(
+                            `DELETE FROM ${pgConfig.tables.giveaways} WHERE guild_id = $1`,
+                            [parsedKey.guildId]
                         );
                     }
                     return true;
+                }
                 
                 case 'welcome_config':
                     await this.pool.query(

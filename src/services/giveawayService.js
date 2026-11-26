@@ -218,11 +218,8 @@ export function createGiveawayButtons(ended = false) {
 }
 
 export function selectWinners(participants, winnerCount, fixedWinners = [], blacklistedUsers = []) {
-    if (!Array.isArray(participants) || participants.length === 0) {
-        return [];
-    }
-
-    const uniqueParticipants = [...new Set(participants.map(String).filter(Boolean))];
+    const participantList = Array.isArray(participants) ? participants : [];
+    const uniqueParticipants = [...new Set(participantList.map(String).filter(Boolean))];
     const blacklistedIds = new Set(
         Array.isArray(blacklistedUsers) ? blacklistedUsers.map(String) : []
     );

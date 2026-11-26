@@ -66,3 +66,9 @@ test('reroll does not bring back previous winners even if listed as fixed reroll
     assert.ok(!winners.includes('fixed-user-1'));
     assert.ok(winners.includes('fixed-user-2'));
 });
+
+
+test('fixed winners can be selected even when no one pressed Join', () => {
+    const winners = selectWinners([], 2, ['fixed-user-1', 'fixed-user-2']);
+    assert.deepEqual(winners, ['fixed-user-1', 'fixed-user-2']);
+});

@@ -11,6 +11,7 @@ import {
 import { logEvent, EVENT_TYPES } from '../../services/loggingService.js';
 import { InteractionHelper } from '../../utils/interactionHelper.js';
 import { botConfig } from '../../config/bot.js';
+import { getGiveawayBlacklistIds } from '../../services/giveawayBlacklistService.js';
 
 const GIVEAWAY_MIN_WINNERS = botConfig.giveaways?.minimumWinners ?? 1;
 const GIVEAWAY_MAX_WINNERS = botConfig.giveaways?.maximumWinners ?? 10;
@@ -103,11 +104,16 @@ export default {
             ...(Array.isArray(giveaway.winnerIds) ? giveaway.winnerIds.map(String) : [])
         ])];
 
+        const blacklistedUserIds = await getGiveawayBlacklistIds(
+            interaction.client,
+            interaction.guildId
+        );
         const newWinners = selectRerollWinners(
             participants,
             rerollWinnerCount,
             previousWinnerIds,
-            giveaway.rerollWinners
+            giveaway.rerollWinners,
+            blacklistedUserIds
         );
 
         const updatedGiveaway = {

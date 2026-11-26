@@ -9,6 +9,7 @@ import {
 } from '../utils/giveaways.js';
 import { Mutex } from '../utils/mutex.js';
 import { 
+    selectWinners,
     selectRerollWinners,
     isUserRateLimited,
     recordUserInteraction,
@@ -16,6 +17,7 @@ import {
     createGiveawayButtons
 } from '../services/giveawayService.js';
 import { logEvent, EVENT_TYPES } from '../services/loggingService.js';
+import { getGiveawayBlacklistIds } from '../services/giveawayBlacklistService.js';
 
 export const giveawayJoinHandler = {
     customId: 'giveaway_join',
@@ -132,7 +134,13 @@ export const giveawayEndHandler = {
             }
 
             const participants = giveaway.participants || [];
-            const winners = selectWinners(participants, giveaway.winnerCount, giveaway.fixedWinners);
+            const blacklistedUserIds = await getGiveawayBlacklistIds(client, interaction.guildId);
+            const winners = selectWinners(
+                participants,
+                giveaway.winnerCount,
+                giveaway.fixedWinners,
+                blacklistedUserIds
+            );
 
             giveaway.ended = true;
             giveaway.isEnded = true;
@@ -266,11 +274,13 @@ export const giveawayRerollHandler = {
                 ...previousWinnerHistory,
                 ...(Array.isArray(giveaway.winnerIds) ? giveaway.winnerIds.map(String) : [])
             ])];
+            const blacklistedUserIds = await getGiveawayBlacklistIds(client, interaction.guildId);
             const newWinners = selectRerollWinners(
                 participants,
                 rerollWinnerCount,
                 previousWinnerIds,
-                giveaway.rerollWinners
+                giveaway.rerollWinners,
+                blacklistedUserIds
             );
 
             giveaway.originalWinnerCount = Number.isInteger(giveaway.originalWinnerCount)

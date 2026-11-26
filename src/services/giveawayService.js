@@ -7,6 +7,7 @@ import { getColor, botConfig } from '../config/bot.js';
 import { getEndedGiveaways, markGiveawayEnded } from '../utils/database.js';
 import { checkRateLimit, getRateLimitStatus } from '../utils/rateLimiter.js';
 import { logEvent, EVENT_TYPES } from './loggingService.js';
+import { getGiveawayBlacklistIds } from './giveawayBlacklistService.js';
 
 const GIVEAWAY_CONFIG = botConfig.giveaways || {};
 const GIVEAWAY_INTERACTION_COOLDOWN = 1000;
@@ -216,12 +217,18 @@ export function createGiveawayButtons(ended = false) {
     }
 }
 
-export function selectWinners(participants, winnerCount, fixedWinners = []) {
+export function selectWinners(participants, winnerCount, fixedWinners = [], blacklistedUsers = []) {
     if (!Array.isArray(participants) || participants.length === 0) {
         return [];
     }
 
-    const uniqueParticipants = [...new Set(participants.map(String))];
+    const uniqueParticipants = [...new Set(participants.map(String).filter(Boolean))];
+    const blacklistedIds = new Set(
+        Array.isArray(blacklistedUsers) ? blacklistedUsers.map(String) : []
+    );
+    const eligibleParticipants = uniqueParticipants.filter(
+        userId => !blacklistedIds.has(userId)
+    );
 
     if (!Number.isInteger(winnerCount) || winnerCount < 1) {
         throw new TitanBotError(
@@ -232,19 +239,21 @@ export function selectWinners(participants, winnerCount, fixedWinners = []) {
         );
     }
 
-    const requested = Math.min(winnerCount, uniqueParticipants.length);
-    
+    if (eligibleParticipants.length === 0) {
+        return [];
+    }
+
+    const requested = Math.min(winnerCount, eligibleParticipants.length);
+
     try {
-        // fixedWinners is intentionally only used for the initial winner selection.
-        // IDs that are not participants are ignored, and valid fixed winners are
-        // removed from the random pool so they cannot be selected twice.
+        // Fixed winners are subject to the same blacklist as random winners.
         const validFixedWinners = Array.isArray(fixedWinners)
             ? [...new Set(fixedWinners.map(String))]
-                .filter(userId => uniqueParticipants.includes(userId))
+                .filter(userId => eligibleParticipants.includes(userId))
                 .slice(0, requested)
             : [];
 
-        const randomPool = uniqueParticipants.filter(
+        const randomPool = eligibleParticipants.filter(
             userId => !validFixedWinners.includes(userId)
         );
 
@@ -257,7 +266,6 @@ export function selectWinners(participants, winnerCount, fixedWinners = []) {
         }
 
         const randomWinners = shuffled.slice(0, randomWinnerCount);
-
         return [...validFixedWinners, ...randomWinners];
     } catch (error) {
         logger.error('Error selecting winners:', error);
@@ -274,7 +282,13 @@ export function selectWinners(participants, winnerCount, fixedWinners = []) {
  * Selects a configurable number of new giveaway winners.
  * Previous winners are excluded so a reroll cannot select the same people again.
  */
-export function selectRerollWinners(participants, winnerCount, previousWinnerIds = [], fixedWinners = []) {
+export function selectRerollWinners(
+    participants,
+    winnerCount,
+    previousWinnerIds = [],
+    fixedWinners = [],
+    blacklistedUsers = []
+) {
     validateWinnerCount(winnerCount);
 
     const uniqueParticipants = Array.isArray(participants)
@@ -285,24 +299,28 @@ export function selectRerollWinners(participants, winnerCount, previousWinnerIds
             ? previousWinnerIds.map(String).filter(Boolean)
             : []
     );
+    const blacklistedIds = new Set(
+        Array.isArray(blacklistedUsers) ? blacklistedUsers.map(String) : []
+    );
     const eligibleParticipants = uniqueParticipants.filter(
-        userId => !previousWinners.has(userId)
+        userId => !previousWinners.has(userId) && !blacklistedIds.has(userId)
     );
 
     if (eligibleParticipants.length < winnerCount) {
         throw new TitanBotError(
             'Insufficient eligible participants for giveaway reroll',
             ErrorTypes.VALIDATION,
-            `Only ${eligibleParticipants.length} eligible participant(s) remain after excluding previous winners. You requested ${winnerCount} new winner(s).`,
+            `Only ${eligibleParticipants.length} eligible participant(s) remain after excluding previous winners and blacklisted users. You requested ${winnerCount} new winner(s).`,
             {
                 participantCount: uniqueParticipants.length,
                 eligibleParticipantCount: eligibleParticipants.length,
                 winnersRequested: winnerCount,
+                blacklistedParticipantCount: uniqueParticipants.filter(id => blacklistedIds.has(id)).length,
             }
         );
     }
 
-    return selectWinners(eligibleParticipants, winnerCount, fixedWinners);
+    return selectWinners(eligibleParticipants, winnerCount, fixedWinners, blacklistedUsers);
 }
 
 export function isUserRateLimited(userId, giveawayId) {
@@ -342,7 +360,14 @@ export async function endGiveaway(client, giveaway, guildId, endedBy) {
         }
 
         const participants = giveaway.participants || [];
-        const winners = selectWinners(participants, giveaway.winnerCount || 1, giveaway.fixedWinners);
+        // Fail closed if the persistent blacklist cannot be read.
+        const blacklistedUserIds = await getGiveawayBlacklistIds(client, guildId);
+        const winners = selectWinners(
+            participants,
+            giveaway.winnerCount || 1,
+            giveaway.fixedWinners,
+            blacklistedUserIds
+        );
 
         const updatedGiveaway = {
             ...giveaway,
@@ -415,7 +440,14 @@ export async function checkGiveaways(client) {
         }
 
         const participants = giveaway.participants || [];
-        const winners = selectWinners(participants, giveaway.winnerCount || 1, giveaway.fixedWinners);
+        // Fail closed if the persistent blacklist cannot be read.
+        const blacklistedUserIds = await getGiveawayBlacklistIds(client, guildId);
+        const winners = selectWinners(
+            participants,
+            giveaway.winnerCount || 1,
+            giveaway.fixedWinners,
+            blacklistedUserIds
+        );
 
         const winnerMentions = winners.length > 0
           ? winners.map(id => `<@${id}>`).join(', ')

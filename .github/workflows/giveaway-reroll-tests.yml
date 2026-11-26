@@ -1,4 +1,4 @@
-name: SKAW Giveaway Reroll Tests
+name: SKAW Giveaway Tests
 
 on:
   pull_request:
@@ -7,13 +7,11 @@ on:
       - 'src/utils/giveaways.js'
       - 'src/utils/postgresDatabase.js'
       - 'src/handlers/giveawayButtons.js'
-      - 'src/commands/Giveaway/gblacklist.js'
+      - 'src/services/giveawayBlacklistService.js'
       - 'src/services/giveawayService.js'
       - 'src/tests/giveawayReroll.test.js'
       - 'src/tests/giveawayBlacklist.test.js'
       - 'src/tests/giveawayFixedWinners.test.js'
-      - 'src/tests/giveawayBlacklist.test.js'
-      - 'src/services/giveawayBlacklistService.js'
       - '.github/workflows/giveaway-reroll-tests.yml'
   push:
     branches:
@@ -23,21 +21,19 @@ on:
       - 'src/utils/giveaways.js'
       - 'src/utils/postgresDatabase.js'
       - 'src/handlers/giveawayButtons.js'
-      - 'src/commands/Giveaway/gblacklist.js'
+      - 'src/services/giveawayBlacklistService.js'
       - 'src/services/giveawayService.js'
       - 'src/tests/giveawayReroll.test.js'
       - 'src/tests/giveawayBlacklist.test.js'
       - 'src/tests/giveawayFixedWinners.test.js'
-      - 'src/tests/giveawayBlacklist.test.js'
-      - 'src/services/giveawayBlacklistService.js'
       - '.github/workflows/giveaway-reroll-tests.yml'
 
 permissions:
   contents: read
 
 jobs:
-  giveaway-reroll-tests:
-    name: Giveaway reroll tests
+  giveaway-tests:
+    name: Giveaway tests
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository

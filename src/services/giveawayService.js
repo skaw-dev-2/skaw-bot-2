@@ -133,6 +133,14 @@ export function validateWinnerCount(winnerCount) {
     }
 }
 
+export function canUserEndGiveaway(giveaway, userId) {
+    return Boolean(
+        giveaway?.hostId &&
+        userId &&
+        String(giveaway.hostId) === String(userId)
+    );
+}
+
 export function validateGiveawayDescription(description) {
     const trimmed = typeof description === 'string' ? description.trim() : '';
     if (trimmed.length > 3500) {
@@ -225,7 +233,7 @@ export function createGiveawayButtons(ended = false) {
                     .setDisabled(false),
                 new ButtonBuilder()
                     .setCustomId('giveaway_end')
-                    .setLabel('🛑 End')
+                    .setLabel('🛑 End (Host Only)')
                     .setStyle(ButtonStyle.Danger)
                     .setDisabled(false)
             );

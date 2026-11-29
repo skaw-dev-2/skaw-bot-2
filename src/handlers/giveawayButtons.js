@@ -10,6 +10,7 @@ import {
 import { Mutex } from '../utils/mutex.js';
 import { 
     selectWinners,
+    canUserEndGiveaway,
     selectRerollWinners,
     isUserRateLimited,
     recordUserInteraction,
@@ -108,10 +109,6 @@ export const giveawayEndHandler = {
                 );
             }
 
-            if (!interaction.member.permissions.has(PermissionFlagsBits.ManageGuild)) {
-                return replyUserError(interaction, { type: ErrorTypes.PERMISSION, message: 'You need the \'Manage Server\' permission to end a giveaway.' });
-            }
-
             const guildGiveaways = await getGuildGiveaways(client, interaction.guildId);
             const giveaway = guildGiveaways.find(g => g.messageId === interaction.message.id);
 
@@ -122,6 +119,13 @@ export const giveawayEndHandler = {
                     'This giveaway is no longer active.',
                     { messageId: interaction.message.id, guildId: interaction.guildId }
                 );
+            }
+
+            if (!canUserEndGiveaway(giveaway, interaction.user.id)) {
+                return replyUserError(interaction, {
+                    type: ErrorTypes.PERMISSION,
+                    message: 'Only the person who created this giveaway can end it manually.',
+                });
             }
 
             if (giveaway.ended || giveaway.isEnded || isGiveawayEnded(giveaway)) {

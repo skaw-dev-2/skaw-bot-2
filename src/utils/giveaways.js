@@ -207,7 +207,7 @@ export function giveawayButtons(ended = false) {
                     .setStyle(ButtonStyle.Primary),
                 new ButtonBuilder()
                     .setCustomId('giveaway_end')
-                    .setLabel('🛑 End')
+                    .setLabel('🛑 End (Host Only)')
                     .setStyle(ButtonStyle.Danger)
             );
         }

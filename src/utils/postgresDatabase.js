@@ -3,6 +3,7 @@
 import pg from 'pg';
 import { pgConfig, resolvePostgresPoolConfig } from '../config/database/postgres.js';
 import { logger } from './logger.js';
+import { getGiveawayEndTimeMs } from './giveawayTime.js';
 import { assertAllowlistedIdentifier, quoteIdentifier } from './sqlIdentifiers.js';
 import {
     canonicalizeKey,
@@ -621,13 +622,8 @@ class PostgreSQLDatabase {
             return false;
         }
 
-        const endValue = giveawayData.endsAt ?? giveawayData.endTime ?? null;
-        let endsAt = null;
-        if (endValue !== null && endValue !== undefined) {
-            const numericTimestamp = typeof endValue === 'number' || /^\\d+$/.test(String(endValue));
-            const parsedDate = new Date(numericTimestamp ? Number(endValue) : endValue);
-            endsAt = Number.isNaN(parsedDate.getTime()) ? null : parsedDate;
-        }
+        const endTimestamp = getGiveawayEndTimeMs(giveawayData);
+        const endsAt = endTimestamp === null ? null : new Date(endTimestamp);
 
         const connection = await this.pool.connect();
         try {

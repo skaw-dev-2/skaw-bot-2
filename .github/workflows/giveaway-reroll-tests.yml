@@ -20,6 +20,7 @@ on:
       - main
     paths:
       - 'src/commands/Giveaway/**'
+      - 'src/interactions/modals/**'
       - 'src/utils/giveaways.js'
       - 'src/utils/postgresDatabase.js'
       - 'src/handlers/giveawayButtons.js'
@@ -28,6 +29,7 @@ on:
       - 'src/tests/giveawayReroll.test.js'
       - 'src/tests/giveawayBlacklist.test.js'
       - 'src/tests/giveawayFixedWinners.test.js'
+      - 'src/tests/giveawayDescription.test.js'
       - '.github/workflows/giveaway-reroll-tests.yml'
 
 permissions:

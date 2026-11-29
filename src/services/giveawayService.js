@@ -154,7 +154,7 @@ export function formatGiveawayEmbedDescription(description = '', status = 'activ
 
     if (!customDescription) return instruction;
 
-    const separator = '\\n\\n';
+    const separator = '\n\n';
     const availableLength = Math.max(0, 4096 - instruction.length - separator.length);
     return customDescription.slice(0, availableLength) + separator + instruction;
 }

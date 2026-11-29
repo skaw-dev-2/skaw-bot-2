@@ -2,6 +2,7 @@
 
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
 import { logger } from './logger.js';
+import { isGiveawayExpired } from './giveawayTime.js';
 import { TitanBotError, ErrorTypes } from './errorHandler.js';
 import { unwrapReplitData } from './database.js';
 import { 
@@ -156,8 +157,7 @@ export function createGiveawayEmbed(giveaway, status, winners = []) {
 
 export function isGiveawayEnded(giveaway) {
     if (!giveaway) return true;
-    const endTime = giveaway.endsAt || giveaway.endTime;
-    return Date.now() > endTime;
+    return isGiveawayExpired(giveaway);
 }
 
 export function pickWinners(entrants, count) {

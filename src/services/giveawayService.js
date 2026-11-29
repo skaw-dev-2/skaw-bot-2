@@ -5,6 +5,7 @@ import { logger } from '../utils/logger.js';
 import { TitanBotError, ErrorTypes } from '../utils/errorHandler.js';
 import { getColor, botConfig } from '../config/bot.js';
 import { getEndedGiveaways, markGiveawayEnded } from '../utils/database.js';
+import { getGiveawayEndTimeMs } from '../utils/giveawayTime.js';
 import { checkRateLimit, getRateLimitStatus } from '../utils/rateLimiter.js';
 import { logEvent, EVENT_TYPES } from './loggingService.js';
 import { getGiveawayBlacklistIds } from './giveawayBlacklistService.js';
@@ -189,8 +190,12 @@ export function createGiveawayEmbed(giveaway, status, winners = []) {
                 : 'No valid entries';
             embed.addFields({ name: '🎯 Winners', value: winnerDisplay, inline: false });
         } else {
-            const endTime = giveaway.endsAt || giveaway.endTime;
-            embed.addFields({ name: '⏰ Ends', value: `<t:${Math.floor(endTime / 1000)}:R>`, inline: false });
+            const endTime = getGiveawayEndTimeMs(giveaway);
+            embed.addFields({
+                name: '⏰ Ends',
+                value: endTime ? `<t:${Math.floor(endTime / 1000)}:R>` : 'Not scheduled',
+                inline: false
+            });
         }
 
         embed.setTimestamp();

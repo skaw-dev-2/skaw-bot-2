@@ -18,7 +18,7 @@ test('empty giveaway description is allowed', () => {
 test('giveaway description cannot exceed the modal limit', () => {
     assert.throws(
         () => validateGiveawayDescription('x'.repeat(3501)),
-        /3500 characters/
+        /Giveaway description exceeds the modal limit/
     );
 });
 

@@ -140,7 +140,7 @@ export function validateWinnerCount(winnerCount) {
 export function parseRerollWinnerCount(value) {
     const normalized = typeof value === 'string' ? value.trim() : '';
 
-    if (!/^\\d+$/.test(normalized)) {
+    if (!/^\d+$/.test(normalized)) {
         throw new TitanBotError(
             'Invalid reroll winner count input',
             ErrorTypes.VALIDATION,

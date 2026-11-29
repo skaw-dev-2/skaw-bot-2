@@ -43,7 +43,7 @@ export default {
             }
 
             const messageId = args[0];
-            if (!messageId || !/^\\d+$/.test(messageId)) {
+            if (!messageId || !/^\d+$/.test(messageId)) {
                 throw new TitanBotError(
                     'Invalid giveaway message ID for reroll modal',
                     ErrorTypes.VALIDATION,

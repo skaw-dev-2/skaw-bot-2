@@ -25,6 +25,7 @@ on:
       - 'src/commands/Giveaway/**'
       - 'src/interactions/modals/**'
       - 'src/utils/giveaways.js'
+      - 'src/utils/database.js'
       - 'src/utils/postgresDatabase.js'
       - 'src/handlers/giveawayButtons.js'
       - 'src/services/giveawayBlacklistService.js'
@@ -57,4 +58,4 @@ jobs:
         run: npm ci
 
       - name: Run giveaway tests
-        run: node --test src/tests/giveawayReroll.test.js src/tests/giveawayBlacklist.test.js src/tests/giveawayFixedWinners.test.js src/tests/giveawayDescription.test.js src/tests/giveawayTiming.test.js src/tests/giveawayTiming.test.js
+        run: node --test src/tests/giveawayReroll.test.js src/tests/giveawayBlacklist.test.js src/tests/giveawayFixedWinners.test.js src/tests/giveawayDescription.test.js src/tests/giveawayTiming.test.js

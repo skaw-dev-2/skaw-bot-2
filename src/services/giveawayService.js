@@ -133,6 +133,32 @@ export function validateWinnerCount(winnerCount) {
     }
 }
 
+export function validateGiveawayDescription(description) {
+    const trimmed = typeof description === 'string' ? description.trim() : '';
+    if (trimmed.length > 3500) {
+        throw new TitanBotError(
+            'Giveaway description exceeds the modal limit',
+            ErrorTypes.VALIDATION,
+            'Giveaway description must be 3500 characters or fewer.',
+            { length: trimmed.length, maximumLength: 3500 }
+        );
+    }
+    return trimmed;
+}
+
+export function formatGiveawayEmbedDescription(description = '', status = 'active') {
+    const customDescription = typeof description === 'string' ? description.trim() : '';
+    const instruction = status === 'ended' || status === 'reroll'
+        ? 'This giveaway has ended.'
+        : 'Click the button below to enter!';
+
+    if (!customDescription) return instruction;
+
+    const separator = '\\n\\n';
+    const availableLength = Math.max(0, 4096 - instruction.length - separator.length);
+    return customDescription.slice(0, availableLength) + separator + instruction;
+}
+
 export function createGiveawayEmbed(giveaway, status, winners = []) {
     try {
         const statusEmoji = status === 'ended' ? '🎉' : status === 'reroll' ? '🔄' : '🎉';
@@ -141,7 +167,7 @@ export function createGiveawayEmbed(giveaway, status, winners = []) {
         
         const embed = new EmbedBuilder()
             .setTitle(`${statusEmoji} ${giveaway.prize}`)
-            .setDescription('React with the button below to enter!')
+            .setDescription(formatGiveawayEmbedDescription(giveaway.description, status))
             .setColor(color)
             .addFields(
                 { name: '👤 Hosted by', value: `<@${giveaway.hostId}>`, inline: true },

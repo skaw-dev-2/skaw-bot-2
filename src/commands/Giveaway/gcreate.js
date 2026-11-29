@@ -55,7 +55,10 @@ export default {
             .setMaxValues(1)
             .setRequired(true);
 
-        if (interaction.channelId) {
+        if (
+            interaction.channelId &&
+            [ChannelType.GuildText, ChannelType.GuildAnnouncement].includes(interaction.channel?.type)
+        ) {
             channelSelect.setDefaultChannels(interaction.channelId);
         }
 

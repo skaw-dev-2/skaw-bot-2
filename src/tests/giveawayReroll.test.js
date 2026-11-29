@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { MessageFlags } from 'discord.js';
 
 import rerollCommand from '../commands/Giveaway/greroll.js';
-import { selectRerollWinners } from '../services/giveawayService.js';
+import { selectRerollWinners, parseRerollWinnerCount } from '../services/giveawayService.js';
 import { InteractionHelper } from '../utils/interactionHelper.js';
 
 test('reroll command exposes an optional winners count', () => {
@@ -16,6 +16,17 @@ test('reroll command exposes an optional winners count', () => {
     assert.equal(winnersOption.required, false);
     assert.equal(winnersOption.min_value, 1);
     assert.equal(winnersOption.max_value, 10);
+});
+
+test('reroll modal parses a requested whole-number winner count', () => {
+    assert.equal(parseRerollWinnerCount('3'), 3);
+    assert.equal(parseRerollWinnerCount(' 2 '), 2);
+});
+
+test('reroll modal rejects empty, non-integer, and out-of-range winner counts', () => {
+    for (const value of ['', 'abc', '1.5', '0', '11']) {
+        assert.throws(() => parseRerollWinnerCount(value));
+    }
 });
 
 test('reroll selects exactly the requested number of eligible winners', () => {

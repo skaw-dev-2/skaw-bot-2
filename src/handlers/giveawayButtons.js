@@ -1,4 +1,4 @@
-import { MessageFlags, PermissionFlagsBits } from 'discord.js';
+import { ActionRowBuilder, MessageFlags, ModalBuilder, PermissionFlagsBits, TextInputBuilder, TextInputStyle } from 'discord.js';
 import { successEmbed } from '../utils/embeds.js';
 import { logger } from '../utils/logger.js';
 import { TitanBotError, ErrorTypes, handleInteractionError, replyUserError } from '../utils/errorHandler.js';
@@ -11,14 +11,12 @@ import { Mutex } from '../utils/mutex.js';
 import { 
     selectWinners,
     canUserEndGiveaway,
-    selectRerollWinners,
     isUserRateLimited,
     recordUserInteraction,
     createGiveawayEmbed,
     createGiveawayButtons
 } from '../services/giveawayService.js';
 import { logEvent, EVENT_TYPES } from '../services/loggingService.js';
-import { getGiveawayBlacklistIds } from '../services/giveawayBlacklistService.js';
 
 export const giveawayJoinHandler = {
     customId: 'giveaway_join',
@@ -224,7 +222,6 @@ export const giveawayRerollHandler = {
     customId: 'giveaway_reroll',
     async execute(interaction, client) {
         try {
-            
             if (!interaction.inGuild()) {
                 throw new TitanBotError(
                     'Button used outside guild',
@@ -234,8 +231,12 @@ export const giveawayRerollHandler = {
                 );
             }
 
-            if (!interaction.member.permissions.has(PermissionFlagsBits.ManageGuild)) {
-                return replyUserError(interaction, { type: ErrorTypes.PERMISSION, message: 'You need the \'Manage Server\' permission to reroll a giveaway.' });
+            const memberPermissions = interaction.memberPermissions || interaction.member?.permissions;
+            if (!memberPermissions?.has?.(PermissionFlagsBits.ManageGuild)) {
+                return replyUserError(interaction, {
+                    type: ErrorTypes.PERMISSION,
+                    message: "You need the 'Manage Server' permission to reroll a giveaway.",
+                });
             }
 
             const guildGiveaways = await getGuildGiveaways(client, interaction.guildId);
@@ -245,7 +246,7 @@ export const giveawayRerollHandler = {
                 throw new TitanBotError(
                     'Giveaway not found in database',
                     ErrorTypes.VALIDATION,
-                    'This giveaway is no longer active.',
+                    'This giveaway is no longer available.',
                     { messageId: interaction.message.id, guildId: interaction.guildId }
                 );
             }
@@ -259,9 +260,7 @@ export const giveawayRerollHandler = {
                 );
             }
 
-            const participants = giveaway.participants || [];
-            
-            if (participants.length === 0) {
+            if (!Array.isArray(giveaway.participants) || giveaway.participants.length === 0) {
                 throw new TitanBotError(
                     'No participants to reroll',
                     ErrorTypes.VALIDATION,
@@ -270,90 +269,31 @@ export const giveawayRerollHandler = {
                 );
             }
 
-            const rerollWinnerCount = Number.isInteger(giveaway.winnerCount) ? giveaway.winnerCount : 1;
-            const previousWinnerHistory = Array.isArray(giveaway.rerollWinnerHistory)
-                ? giveaway.rerollWinnerHistory.map(String)
-                : [];
-            const previousWinnerIds = [...new Set([
-                ...previousWinnerHistory,
-                ...(Array.isArray(giveaway.winnerIds) ? giveaway.winnerIds.map(String) : [])
-            ])];
-            const blacklistedUserIds = await getGiveawayBlacklistIds(client, interaction.guildId);
-            const newWinners = selectRerollWinners(
-                participants,
-                rerollWinnerCount,
-                previousWinnerIds,
-                giveaway.rerollWinners,
-                blacklistedUserIds
+            const defaultWinnerCount = Number.isInteger(giveaway.winnerCount)
+                ? giveaway.winnerCount
+                : 1;
+
+            const modal = new ModalBuilder()
+                .setCustomId(`giveaway_reroll:${giveaway.messageId}`)
+                .setTitle('Reroll Giveaway');
+
+            const winnerCountInput = new TextInputBuilder()
+                .setCustomId('giveaway_reroll_winners')
+                .setLabel('Jumlah pemenang baru')
+                .setStyle(TextInputStyle.Short)
+                .setPlaceholder('Contoh: 2')
+                .setMinLength(1)
+                .setMaxLength(2)
+                .setRequired(true)
+                .setValue(String(defaultWinnerCount));
+
+            modal.addComponents(
+                new ActionRowBuilder().addComponents(winnerCountInput)
             );
 
-            giveaway.originalWinnerCount = Number.isInteger(giveaway.originalWinnerCount)
-                ? giveaway.originalWinnerCount
-                : rerollWinnerCount;
-            giveaway.winnerCount = rerollWinnerCount;
-            giveaway.rerollWinnerCount = rerollWinnerCount;
-            giveaway.rerollWinnerHistory = previousWinnerIds;
-            giveaway.winnerIds = newWinners;
-            giveaway.rerolledAt = new Date().toISOString();
-            giveaway.rerolledBy = interaction.user.id;
-
-            await saveGiveaway(client, interaction.guildId, giveaway);
-
-            logger.info(`Giveaway rerolled via button by ${interaction.user.tag}: ${interaction.message.id}`);
-
-            const updatedEmbed = createGiveawayEmbed(giveaway, 'reroll', newWinners);
-            const updatedRow = createGiveawayButtons(true);
-
-            await interaction.message.edit({
-                content: '🔄 **GIVEAWAY REROLLED** 🔄',
-                embeds: [updatedEmbed],
-                components: [updatedRow]
-            });
-
-            try {
-                await logEvent({
-                    client,
-                    guildId: interaction.guildId,
-                    eventType: EVENT_TYPES.GIVEAWAY_REROLL,
-                    data: {
-                        description: `Giveaway rerolled`,
-                        channelId: interaction.channelId,
-                        userId: interaction.user.id,
-                        fields: [
-                            {
-                                name: '🎁 Prize',
-                                value: giveaway.prize || 'Mystery Prize!',
-                                inline: true
-                            },
-                            {
-                                name: '🏆 New Winners',
-                                value: newWinners.map(id => `<@${id}>`).join(', '),
-                                inline: false
-                            },
-                            {
-                                name: '👥 Total Entries',
-                                value: participants.length.toString(),
-                                inline: true
-                            }
-                        ]
-                    }
-                });
-            } catch (logError) {
-                logger.debug('Error logging giveaway reroll event:', logError);
-            }
-
-            await interaction.reply({
-                embeds: [
-                    successEmbed(
-                        'Giveaway Rerolled ✅',
-                        `New winner(s) have been selected!`
-                    )
-                ],
-                flags: MessageFlags.Ephemeral
-            });
-
+            await interaction.showModal(modal);
         } catch (error) {
-            logger.error('Error in giveaway reroll handler:', error);
+            logger.error('Error opening giveaway reroll modal:', error);
             await handleInteractionError(interaction, error, {
                 type: 'button',
                 customId: 'giveaway_reroll',

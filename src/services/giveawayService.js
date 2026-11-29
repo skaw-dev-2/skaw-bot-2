@@ -134,6 +134,26 @@ export function validateWinnerCount(winnerCount) {
     }
 }
 
+/**
+ * Parse and validate the number of winners requested in the giveaway reroll modal.
+ */
+export function parseRerollWinnerCount(value) {
+    const normalized = typeof value === 'string' ? value.trim() : '';
+
+    if (!/^\\d+$/.test(normalized)) {
+        throw new TitanBotError(
+            'Invalid reroll winner count input',
+            ErrorTypes.VALIDATION,
+            'Please enter a whole number for the number of new winners.',
+            { value }
+        );
+    }
+
+    const winnerCount = Number.parseInt(normalized, 10);
+    validateWinnerCount(winnerCount);
+    return winnerCount;
+}
+
 export function canUserEndGiveaway(giveaway, userId) {
     return Boolean(
         giveaway?.hostId &&

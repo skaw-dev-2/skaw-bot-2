@@ -1,62 +1,33 @@
-import { SlashCommandBuilder, PermissionFlagsBits, PermissionsBitField, ChannelType, MessageFlags } from 'discord.js';
-import { errorEmbed, successEmbed } from '../../utils/embeds.js';
-import { logger } from '../../utils/logger.js';
+import {
+    SlashCommandBuilder,
+    PermissionFlagsBits,
+    LabelBuilder,
+    ModalBuilder,
+    TextInputBuilder,
+    TextInputStyle,
+    ChannelSelectMenuBuilder,
+    ChannelType,
+} from 'discord.js';
 import { TitanBotError, ErrorTypes } from '../../utils/errorHandler.js';
-import { saveGiveaway } from '../../utils/giveaways.js';
-import { 
-    parseDuration, 
-    validatePrize, 
-    validateWinnerCount,
-    createGiveawayEmbed, 
-    createGiveawayButtons 
-} from '../../services/giveawayService.js';
-import { logEvent, EVENT_TYPES } from '../../services/loggingService.js';
-import { InteractionHelper } from '../../utils/interactionHelper.js';
-
 import { botConfig } from '../../config/bot.js';
 
 const GIVEAWAY_MIN_WINNERS = botConfig.giveaways?.minimumWinners ?? 1;
 const GIVEAWAY_MAX_WINNERS = botConfig.giveaways?.maximumWinners ?? 10;
 
+function textLabel(label, description, input) {
+    return new LabelBuilder()
+        .setLabel(label)
+        .setDescription(description)
+        .setTextInputComponent(input);
+}
+
 export default {
     data: new SlashCommandBuilder()
-        .setName("gcreate")
-        .setDescription("Starts a new giveaway in a specified channel.")
-        .addStringOption((option) =>
-            option
-                .setName("duration")
-                .setDescription(
-                    "How long the giveaway should last (e.g., 1h, 30m, 5d).",
-                )
-                .setRequired(true),
-        )
-        .addIntegerOption((option) =>
-            option
-                .setName("winners")
-                .setDescription("The number of winners to pick.")
-                .setMinValue(GIVEAWAY_MIN_WINNERS)
-                .setMaxValue(GIVEAWAY_MAX_WINNERS)
-                .setRequired(true),
-        )
-        .addStringOption((option) =>
-            option
-                .setName("prize")
-                .setDescription("The prize being given away.")
-                .setRequired(true),
-        )
-        .addChannelOption((option) =>
-            option
-                .setName("channel")
-                .setDescription("The channel to send the giveaway to (defaults to current channel).")
-                .addChannelTypes(ChannelType.GuildText)
-                .setRequired(false),
-        )
+        .setName('gcreate')
+        .setDescription('Open the form to create a new giveaway.')
         .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild),
 
     async execute(interaction) {
-        // Defer up front: sending the giveaway message + DB write can exceed the 3s window
-        await InteractionHelper.safeDefer(interaction, { flags: MessageFlags.Ephemeral });
-
         if (!interaction.inGuild()) {
             throw new TitanBotError(
                 'Giveaway command used outside guild',
@@ -66,7 +37,8 @@ export default {
             );
         }
 
-        if (!interaction.member.permissions.has(PermissionFlagsBits.ManageGuild)) {
+        const permissions = interaction.memberPermissions || interaction.member?.permissions;
+        if (!permissions?.has?.(PermissionFlagsBits.ManageGuild)) {
             throw new TitanBotError(
                 'User lacks ManageGuild permission',
                 ErrorTypes.PERMISSION,
@@ -75,111 +47,71 @@ export default {
             );
         }
 
-        logger.info(`Giveaway creation started by ${interaction.user.tag} in guild ${interaction.guildId}`);
+        const channelSelect = new ChannelSelectMenuBuilder()
+            .setCustomId('giveaway_channel')
+            .setPlaceholder('Select the giveaway destination channel')
+            .setChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)
+            .setMinValues(1)
+            .setMaxValues(1)
+            .setRequired(true);
 
-        const durationString = interaction.options.getString("duration");
-        const winnerCount = interaction.options.getInteger("winners");
-        const prize = interaction.options.getString("prize");
-        const targetChannel = interaction.options.getChannel("channel") || interaction.channel;
-
-        const durationMs = parseDuration(durationString);
-        validateWinnerCount(winnerCount);
-        const prizeName = validatePrize(prize);
-
-        if (!targetChannel.isTextBased()) {
-            throw new TitanBotError(
-                'Target channel is not text-based',
-                ErrorTypes.VALIDATION,
-                'The channel must be a text channel.',
-                { channelId: targetChannel.id, channelType: targetChannel.type }
-            );
+        if (interaction.channelId) {
+            channelSelect.setDefaultChannels(interaction.channelId);
         }
 
-        const endTime = Date.now() + durationMs;
+        const prizeInput = new TextInputBuilder()
+            .setCustomId('giveaway_prize')
+            .setPlaceholder('Example: 50K OOC, Exclusive Item, Cash Prize')
+            .setStyle(TextInputStyle.Short)
+            .setMinLength(1)
+            .setMaxLength(256)
+            .setRequired(true);
 
-        const initialGiveawayData = {
-            messageId: "placeholder",
-            channelId: targetChannel.id,
-            guildId: interaction.guildId,
-            prize: prizeName,
-            hostId: interaction.user.id,
-            endTime: endTime,
-            endsAt: endTime,
-            winnerCount: winnerCount,
-            fixedWinners: [],
-            participants: [],
-            isEnded: false,
-            ended: false,
-            createdAt: new Date().toISOString()
-        };
+        const descriptionInput = new TextInputBuilder()
+            .setCustomId('giveaway_description')
+            .setPlaceholder('Write giveaway details, requirements, rules, or other information...')
+            .setStyle(TextInputStyle.Paragraph)
+            .setMaxLength(3500)
+            .setRequired(false);
 
-        const embed = createGiveawayEmbed(initialGiveawayData, "active");
-        const row = createGiveawayButtons(false);
+        const durationInput = new TextInputBuilder()
+            .setCustomId('giveaway_duration')
+            .setPlaceholder('Example: 30m, 1h, 5d')
+            .setStyle(TextInputStyle.Short)
+            .setMaxLength(16)
+            .setRequired(true);
 
-        const giveawayMessage = await targetChannel.send({
-            content: "🎉 **NEW GIVEAWAY** 🎉",
-            embeds: [embed],
-            components: [row],
-        });
+        const winnersInput = new TextInputBuilder()
+            .setCustomId('giveaway_winners')
+            .setPlaceholder('Enter the number of winners')
+            .setStyle(TextInputStyle.Short)
+            .setMinLength(String(GIVEAWAY_MIN_WINNERS).length)
+            .setMaxLength(String(GIVEAWAY_MAX_WINNERS).length)
+            .setValue(String(GIVEAWAY_MIN_WINNERS))
+            .setRequired(true);
 
-        initialGiveawayData.messageId = giveawayMessage.id;
-        const saved = await saveGiveaway(
-            interaction.client,
-            interaction.guildId,
-            initialGiveawayData,
-        );
-
-        if (!saved) {
-            logger.warn(`Failed to save giveaway to database: ${giveawayMessage.id}`);
-        }
-
-        try {
-            await logEvent({
-                client: interaction.client,
-                guildId: interaction.guildId,
-                eventType: EVENT_TYPES.GIVEAWAY_CREATE,
-                data: {
-                    description: `Giveaway created: ${prizeName}`,
-                    channelId: targetChannel.id,
-                    userId: interaction.user.id,
-                    fields: [
-                        {
-                            name: 'Prize',
-                            value: prizeName,
-                            inline: true
-                        },
-                        {
-                            name: 'Winners',
-                            value: winnerCount.toString(),
-                            inline: true
-                        },
-                        {
-                            name: 'Duration',
-                            value: durationString,
-                            inline: true
-                        },
-                        {
-                            name: 'Channel',
-                            value: targetChannel.toString(),
-                            inline: true
-                        }
-                    ]
-                }
-            });
-        } catch (logError) {
-            logger.debug('Error logging giveaway creation event:', logError);
-        }
-
-        logger.info(`Giveaway created successfully: ${giveawayMessage.id} in ${targetChannel.name}`);
-
-        await InteractionHelper.safeReply(interaction, {
-            embeds: [
-                successEmbed(
-                    `Giveaway Started! 🎉`,
-                    `A new giveaway for **${prizeName}** has been started in ${targetChannel} and will end in **${durationString}**.`,
+        const modal = new ModalBuilder()
+            .setCustomId('giveaway_create')
+            .setTitle('Create New Giveaway')
+            .addLabelComponents(
+                new LabelBuilder()
+                    .setLabel('Destination Channel')
+                    .setDescription('Choose where the giveaway will be published.')
+                    .setChannelSelectMenuComponent(channelSelect),
+                textLabel('Prize', 'The prize or title displayed at the top of the giveaway.', prizeInput),
+                textLabel('Duration', 'Use seconds, minutes, hours, or days. Example: 30m or 2d.', durationInput),
+                textLabel(
+                    'Number of Winners',
+                    'Choose between ' + GIVEAWAY_MIN_WINNERS + ' and ' + GIVEAWAY_MAX_WINNERS + ' winners.',
+                    winnersInput
                 ),
-            ],
-            flags: MessageFlags.Ephemeral,
-        });
+                textLabel(
+                    'Description',
+                    'Optional. Add giveaway details, conditions, or rules (up to 3500 characters).',
+                    descriptionInput
+                )
+            );
+
+        await interaction.showModal(modal);
     },
 };

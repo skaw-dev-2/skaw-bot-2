@@ -2,6 +2,7 @@
 
 import { pgDb } from './postgresDatabase.js';
 import { logger } from './logger.js';
+import { getGiveawayEndTimeMs, isGiveawayExpired } from './giveawayTime.js';
 import { BotConfig, getDefaultApplicationQuestions } from '../config/bot.js';
 
 export {
@@ -250,17 +251,18 @@ async function getEndedGiveawaysFromKv(client) {
                 continue;
             }
 
-            const endTime = giveaway.endsAt || giveaway.endTime;
-            if (!endTime || now < Number(endTime)) {
+            if (!isGiveawayExpired(giveaway, now)) {
                 continue;
             }
+
+            const endTime = getGiveawayEndTimeMs(giveaway);
 
             ended.push({
                 id: giveaway.id || giveaway.messageId,
                 guild_id: guildId,
                 message_id: giveaway.messageId,
                 data: giveaway,
-                ends_at: new Date(Number(endTime)),
+                ends_at: new Date(endTime),
             });
         }
     }
@@ -279,14 +281,19 @@ export async function getEndedGiveaways(client) {
             const { pgConfig } = await import('../config/database/postgres.js');
 
             const result = await wrapper.db.pool.query(
-                `SELECT id, guild_id, message_id, data, ends_at 
-                 FROM ${pgConfig.tables.giveaways} 
-                 WHERE ends_at <= NOW() 
-                 AND COALESCE((data->>'ended')::boolean, false) = false
-                 ORDER BY ends_at ASC`,
+                `SELECT id, guild_id, message_id, data, ends_at
+                 FROM ${pgConfig.tables.giveaways}
+                 WHERE COALESCE((data->>'ended')::boolean, false) = false
+                   AND COALESCE((data->>'isEnded')::boolean, false) = false
+                 ORDER BY ends_at ASC NULLS LAST`,
             );
 
-            return result.rows || [];
+            const now = Date.now();
+            // Do not trust the denormalized ends_at column on its own. Verify
+            // the configured deadline persisted in JSON before ending a giveaway.
+            return (result.rows || []).filter(record =>
+                isGiveawayExpired(record.data, now, record.ends_at)
+            );
         }
 
         if (wrapper.isDegraded?.()) {

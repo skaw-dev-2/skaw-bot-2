@@ -43,13 +43,18 @@ export function getGiveawayEndTimeMs(giveaway, fallbackTimestamp = null) {
         }
     }
 
-    const candidates = [
+    const savedDeadlines = [
         parseGiveawayTimestamp(data?.endsAt),
         parseGiveawayTimestamp(data?.endTime),
-        parseGiveawayTimestamp(fallbackTimestamp),
     ].filter(value => value !== null);
 
-    return candidates.length > 0 ? Math.max(...candidates) : null;
+    if (savedDeadlines.length > 0) {
+        return Math.max(...savedDeadlines);
+    }
+
+    // Database ends_at is only a compatibility fallback for legacy records
+    // that do not contain a deadline in their JSON payload.
+    return parseGiveawayTimestamp(fallbackTimestamp);
 }
 
 export function isGiveawayExpired(giveaway, now = Date.now(), fallbackTimestamp = null) {

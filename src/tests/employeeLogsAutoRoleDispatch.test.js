@@ -217,3 +217,86 @@ test('restoring Company Staff after Sign-Out immediately creates a new Sign-In',
     assert.deepEqual(recordTypes(store), ['sign_in', 'sign_out', 'sign_in']);
     assert.match(description(publishedMessages[2]), /^## EMPLOYEE SIGN-IN/m);
 });
+
+test('successive rank promotions are each published and the directory advances after every log', async () => {
+    const { client, guild, publishedMessages } = createRuntime();
+    const civilian = member(client, guild, [ROLE.civilian]);
+    const trainee = member(client, guild, [ROLE.base, ROLE.division, ROLE.trainee]);
+    const junior = member(client, guild, [ROLE.base, ROLE.division, ROLE.junior]);
+    const senior = member(client, guild, [ROLE.base, ROLE.division, ROLE.senior]);
+
+    await handleEmployeeLogsRoleUpdate(civilian, trainee, client);
+    const first = await handleEmployeeLogsRoleUpdate(trainee, junior, client);
+    const second = await handleEmployeeLogsRoleUpdate(junior, senior, client);
+
+    assert.equal(first.processed, true);
+    assert.equal(second.processed, true);
+    assert.equal(publishedMessages.length, 3, 'Sign-In plus both successive promotions');
+    assert.match(description(publishedMessages[1]), /^## EMPLOYEE PROMOTION/m);
+    assert.match(description(publishedMessages[1]), new RegExp(`\\*\\*Previous Rank:\\*\\* <@&${ROLE.trainee}>`));
+    assert.match(description(publishedMessages[1]), new RegExp(`\\*\\*New Rank:\\*\\* <@&${ROLE.junior}>`));
+    assert.match(description(publishedMessages[2]), /^## EMPLOYEE PROMOTION/m);
+    assert.match(description(publishedMessages[2]), new RegExp(`\\*\\*Previous Rank:\\*\\* <@&${ROLE.junior}>`));
+    assert.match(description(publishedMessages[2]), new RegExp(`\\*\\*New Rank:\\*\\* <@&${ROLE.senior}>`));
+
+    const profile = await client.db.get(`guild:${GUILD_ID}:employee_directory:member:${MEMBER_ID}`);
+    assert.equal(profile.status, 'active');
+    assert.equal(profile.currentPosition.id, ROLE.senior);
+    assert.equal(profile.lastKnownPosition.id, ROLE.senior);
+});
+
+test('successive split remove/add rank changes recover the prior rank when currentPosition is missing', async () => {
+    const { client, guild, publishedMessages } = createRuntime();
+    const civilian = member(client, guild, [ROLE.civilian]);
+    const trainee = member(client, guild, [ROLE.base, ROLE.division, ROLE.trainee]);
+    const divisionOnly = member(client, guild, [ROLE.base, ROLE.division]);
+    const junior = member(client, guild, [ROLE.base, ROLE.division, ROLE.junior]);
+    const senior = member(client, guild, [ROLE.base, ROLE.division, ROLE.senior]);
+    const profileKey = `guild:${GUILD_ID}:employee_directory:member:${MEMBER_ID}`;
+
+    await handleEmployeeLogsRoleUpdate(civilian, trainee, client);
+
+    await handleEmployeeLogsRoleUpdate(trainee, divisionOnly, client);
+    assert.equal(publishedMessages.length, 1, 'removing the rank alone must not create a false event');
+    let profile = await client.db.get(profileKey);
+    profile.currentPosition = null;
+    await client.db.set(profileKey, profile);
+
+    await handleEmployeeLogsRoleUpdate(divisionOnly, junior, client);
+    assert.equal(publishedMessages.length, 2);
+    assert.match(description(publishedMessages[1]), /^## EMPLOYEE PROMOTION/m);
+    assert.match(description(publishedMessages[1]), new RegExp(`\\*\\*Previous Rank:\\*\\* <@&${ROLE.trainee}>`));
+
+    await handleEmployeeLogsRoleUpdate(junior, divisionOnly, client);
+    assert.equal(publishedMessages.length, 2, 'second temporary rank removal must not publish a transition');
+    profile = await client.db.get(profileKey);
+    profile.currentPosition = null;
+    await client.db.set(profileKey, profile);
+
+    await handleEmployeeLogsRoleUpdate(divisionOnly, senior, client);
+    assert.equal(publishedMessages.length, 3);
+    assert.match(description(publishedMessages[2]), /^## EMPLOYEE PROMOTION/m);
+    assert.match(description(publishedMessages[2]), new RegExp(`\\*\\*Previous Rank:\\*\\* <@&${ROLE.junior}>`));
+    assert.match(description(publishedMessages[2]), new RegExp(`\\*\\*New Rank:\\*\\* <@&${ROLE.senior}>`));
+});
+
+test('the Discord old-role snapshot takes precedence over a stale directory position', async () => {
+    const { client, guild, publishedMessages } = createRuntime();
+    const civilian = member(client, guild, [ROLE.civilian]);
+    const trainee = member(client, guild, [ROLE.base, ROLE.division, ROLE.trainee]);
+    const junior = member(client, guild, [ROLE.base, ROLE.division, ROLE.junior]);
+    const profileKey = `guild:${GUILD_ID}:employee_directory:member:${MEMBER_ID}`;
+
+    await handleEmployeeLogsRoleUpdate(civilian, trainee, client);
+    const profile = await client.db.get(profileKey);
+    profile.currentPosition = { id: ROLE.senior, name: 'Stale Senior' };
+    await client.db.set(profileKey, profile);
+
+    await handleEmployeeLogsRoleUpdate(trainee, junior, client);
+
+    assert.equal(publishedMessages.length, 2);
+    assert.match(description(publishedMessages[1]), /^## EMPLOYEE PROMOTION/m);
+    assert.match(description(publishedMessages[1]), new RegExp(`\\*\\*Previous Rank:\\*\\* <@&${ROLE.trainee}>`));
+    assert.match(description(publishedMessages[1]), new RegExp(`\\*\\*New Rank:\\*\\* <@&${ROLE.junior}>`));
+});
+

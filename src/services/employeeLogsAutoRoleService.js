@@ -250,7 +250,14 @@ async function findAuditActor(guild, memberId, addedIds, removedIds) {
 }
 
 function directoryPositionRole(profile, catalog) {
-    const position = profile?.currentPosition;
+    // currentPosition is the preferred live summary, but older directory rows may
+    // have it missing while lastKnownPosition/history still retain the latest rank.
+    const historyPosition = Array.isArray(profile?.history)
+        ? [...profile.history].reverse().find(event =>
+            ['sign_in', 'promotion', 'demote', 'mutation'].includes(event?.type)
+            && event?.positionAfter?.id)?.positionAfter
+        : null;
+    const position = profile?.currentPosition || profile?.lastKnownPosition || historyPosition;
     const id = String(position?.id || '');
     if (!/^\d{17,20}$/.test(id)) return null;
     const metadata = catalog[id] || {
@@ -360,6 +367,7 @@ async function processEmployeeLogsRoleSnapshot(client, guild, memberId, oldRoleI
 
     let decisions = [];
     let updatedSignInContext = false;
+    let careerEvaluation = null;
 
     // Company Staff is the membership switch. Removing it publishes Sign-Out
     // immediately; Management can edit its category later without a review queue.
@@ -420,13 +428,31 @@ async function processEmployeeLogsRoleSnapshot(client, guild, memberId, oldRoleI
         decisions.push(...roleDecisions.filter(decision => ['blacklist', 'warning'].includes(decision.type)));
 
         if (!explicitExit) {
-            const previousPosition = directoryPositionRole(profile, catalog);
+            // Prefer the previous rank from Discord's old-role snapshot. It is the
+            // authoritative state for combined role replacements. When Discord emits
+            // remove/add as separate events, the old snapshot may contain only Division,
+            // so fall back to the Employee Directory's current/last-known/history state.
+            const previousPosition = bestPositionRole(oldRoleIds, catalog) || directoryPositionRole(profile, catalog);
             const newPosition = bestPositionRole(newRoleIds, catalog);
             const changedPositionRole = [...added, ...removed].some(id =>
                 catalog[id]?.active && catalog[id]?.position !== false && catalog[id]?.kind !== 'division');
-            if (changedPositionRole && profile?.status === 'active' && previousPosition && newPosition) {
-                const career = makeCareerDecision(previousPosition, newPosition, memberId);
+            if (changedPositionRole) {
+                let reason = '';
+                let career = null;
+                if (profile?.status === 'former') reason = 'directory-marks-former';
+                else if (!previousPosition) reason = 'previous-position-unavailable';
+                else if (!newPosition) reason = 'new-position-unavailable';
+                else {
+                    career = makeCareerDecision(previousPosition, newPosition, memberId);
+                    if (!career) reason = 'transition-not-classified';
+                }
                 if (career) decisions.push(career);
+                else careerEvaluation = {
+                    reason,
+                    previousPositionId: previousPosition?.id || null,
+                    newPositionId: newPosition?.id || null,
+                    profileStatus: profile?.status || 'missing',
+                };
             }
             if (!decisions.some(decision => ['promotion', 'demote', 'mutation'].includes(decision.type))) {
                 updatedSignInContext = await syncInitialSignInContext(client, guild, memberId, newRoleIds, catalog, profile)
@@ -444,8 +470,22 @@ async function processEmployeeLogsRoleSnapshot(client, guild, memberId, oldRoleI
             .filter(decision => ['blacklist', 'warning'].includes(decision.type)));
     }
 
+    if (careerEvaluation) {
+        console.warn('[Employee Auto Logs] Career transition was not published', {
+            guildId: String(guild.id),
+            memberId: String(memberId),
+            ...careerEvaluation,
+            addedRoleIds: added,
+            removedRoleIds: removed,
+        });
+    }
+
     if (!decisions.length) {
-        return { skipped: updatedSignInContext ? 'sign-in-context-updated' : 'no-mapped-activity', updatedSignInContext };
+        return {
+            skipped: updatedSignInContext ? 'sign-in-context-updated' : 'no-mapped-activity',
+            updatedSignInContext,
+            careerEvaluation,
+        };
     }
 
     const actorId = await findAuditActor(guild, memberId, added, removed);
@@ -465,6 +505,7 @@ async function processEmployeeLogsRoleSnapshot(client, guild, memberId, oldRoleI
             };
             const result = await sendEmployeeLog(client, guild, decision.type, payload);
             results.push({ type: decision.type, recordId: result.recordId, messageId: result.message.id });
+            console.info(`[Employee Auto Logs] Published ${decision.type} for ${memberId}: ${result.recordId}`);
         } catch (error) {
             console.error(`[Employee Auto Logs] Failed to publish ${decision.type} for ${memberId}:`, error?.message || error);
         }

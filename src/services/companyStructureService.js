@@ -471,8 +471,8 @@ function renderStructureText(snapshot) {
       }
 
       return heading + (workshopGroups.length > 0
-        ? '\n\n' + workshopGroups.join('\n')
-        : '\n\n　　No personnel assigned.');
+        ? '\n' + workshopGroups.join('\n')
+        : '\n　　No personnel assigned.');
     }
 
     const memberLines = memberRows.length > 0

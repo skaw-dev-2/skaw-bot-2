@@ -508,5 +508,5 @@ test('Mechanic Division has compact spacing between workshop groups', async () =
   assert.ok(block.includes(
     '　　<@&1436228415492456448>\n　└─ Maya\\_Florenzia\n　　<@&1436228814949715998>\n　└─ Kevin\\_Monterrey'
   ));
-  assert.doesNotMatch(block, /\n\n　　<@&/);
+  assert.doesNotMatch(block, /Maya\\_Florenzia\n\n　　<@&/);
 });

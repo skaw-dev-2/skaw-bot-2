@@ -118,8 +118,8 @@ test('unassigned mechanics stay in Mechanic Division while empty workshop sectio
   const embeds = buildCompanyStructureEmbeds(snapshot, { ...config, bannerUrl: null, lastUpdatedAt: null });
   const description = embeds.map(embed => embed.toJSON().description || '').join('\n');
 
-  assert.match(description, /<@&1414623229288513586>/);
-  assert.match(description, /Kevin\\_Monterrey \(Belum ditempatkan\)/);
+  assert.match(description, /> \*\*<@&1414623229288513586>\*\*/);
+  assert.match(description, /　　\*\*UNASSIGNED\*\*\n　　　└─ Kevin\\_Monterrey/);
   assert.doesNotMatch(description, /\*\*<@&1436228415492456448>\*\*/);
   assert.doesNotMatch(description, /N\/A/);
 });
@@ -161,14 +161,16 @@ test('Mechanic Division roster sorts by lowest Workshop number and shows multipl
   const snapshot = await buildCompanyStructureSnapshot(guild, config);
   const embeds = buildCompanyStructureEmbeds(snapshot, { ...config, bannerUrl: null, lastUpdatedAt: null });
   const description = embeds.map(embed => embed.toJSON().description || '').join('\n');
-  const mechanicBlock = description.split('**<@&1414623229288513586>**\n')[1]?.split('\n\n> **')[0];
+  const mechanicBlock = description.split('**<@&1414623229288513586>**')[1]?.split('\n\n> **')[0];
 
   assert.ok(mechanicBlock);
-  assert.ok(mechanicBlock.indexOf('• Maya\\_Florenzia (<@&1436228415492456448>, <@&1436228874823405589>)')
-    < mechanicBlock.indexOf('• Kevin\\_Monterrey (<@&1436228814949715998>)'));
-  assert.ok(!description.includes('**<@&1436228415492456448>**'));
-  assert.ok(!description.includes('**<@&1436228814949715998>**'));
-  assert.ok(!description.includes('**<@&1436228874823405589>**'));
+  assert.ok(mechanicBlock.indexOf('　　<@&1436228415492456448>\n　　　└─ Maya\\_Florenzia')
+    < mechanicBlock.indexOf('　　<@&1436228814949715998>\n　　　└─ Kevin\\_Monterrey'));
+  assert.ok(mechanicBlock.includes('　　<@&1436228874823405589>\n　　　└─ Maya\\_Florenzia'));
+  assert.ok(!mechanicBlock.includes('Maya\\_Florenzia (<@&'));
+  assert.ok(!description.includes('> **<@&1436228415492456448>**'));
+  assert.ok(!description.includes('> **<@&1436228814949715998>**'));
+  assert.ok(!description.includes('> **<@&1436228874823405589>**'));
   assert.deepEqual(snapshot.workshopConflicts, []);
 });
 
@@ -464,3 +466,16 @@ test('publishing persists newly discovered canonical names by Discord user ID', 
   assert.equal(storedConfig.rosterNamesByUserId['222222222222222222'], 'Maya_Florenzia');
   deleteCompanyStructureDraft(draft.id);
 });
+
+test('Mechanic Division renders Division, indented Workshop headings, and tree-style member names', async () => {
+  const { guild, config } = makeRuntime();
+  const snapshot = await buildCompanyStructureSnapshot(guild, config);
+  const embeds = buildCompanyStructureEmbeds(snapshot, { ...config, bannerUrl: null, lastUpdatedAt: null });
+  const description = embeds.map(embed => embed.toJSON().description || '').join('\n');
+
+  assert.ok(description.includes(
+    '> **<@&1414623229288513586>**\n\n　　<@&1436228415492456448>\n　　　└─ Kevin\\_Monterrey'
+  ));
+  assert.ok(!description.includes('Kevin\\_Monterrey (<@&1436228415492456448>)'));
+});
+

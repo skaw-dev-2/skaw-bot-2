@@ -448,17 +448,35 @@ function renderStructureText(snapshot) {
       });
     }
 
+    if (section.key === 'mechanic-division') {
+      // Display the hierarchy as Division → Workshop → Personnel. A mechanic
+      // assigned to multiple workshops is listed under each assignment so no
+      // placement is hidden; unassigned mechanics have their own final group.
+      const renderTree = rows => rows.map((row, index) => {
+        const branch = index === rows.length - 1 ? '└─' : '├─';
+        return '　　　' + branch + ' ' + escapeMarkdownText(row.name);
+      }).join('\n');
+
+      const workshopGroups = workshopSections
+        .map(workshop => ({
+          workshop,
+          rows: memberRows.filter(row => row.workshopRoleIds.includes(workshop.roleId)),
+        }))
+        .filter(group => group.rows.length > 0)
+        .map(({ workshop, rows }) => '　　<@&' + workshop.roleId + '>\n' + renderTree(rows));
+
+      const unassignedRows = memberRows.filter(row => row.workshopRoleIds.length === 0);
+      if (unassignedRows.length > 0) {
+        workshopGroups.push('　　**UNASSIGNED**\n' + renderTree(unassignedRows));
+      }
+
+      return heading + (workshopGroups.length > 0
+        ? '\n\n' + workshopGroups.join('\n\n')
+        : '\n\n　　No personnel assigned.');
+    }
+
     const memberLines = memberRows.length > 0
-      ? memberRows.map(({ name, workshopRoleIds }) => {
-          let line = '• ' + escapeMarkdownText(name);
-          if (section.key === 'mechanic-division') {
-            const assignment = workshopRoleIds.length > 0
-              ? workshopRoleIds.map(roleId => '<@&' + roleId + '>').join(', ')
-              : 'Belum ditempatkan';
-            line += ' (' + assignment + ')';
-          }
-          return line;
-        }).join('\n')
+      ? memberRows.map(({ name }) => '• ' + escapeMarkdownText(name)).join('\n')
       : 'N/A';
     return heading + '\n' + memberLines;
   };

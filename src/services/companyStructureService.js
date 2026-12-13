@@ -479,7 +479,7 @@ function renderStructureText(snapshot) {
   };
 
   // Keep equal spacing between every management title and member list.
-  const managementText = managementSections.map(renderSection).join('\n\n');
+  const managementText = managementSections.map(renderSection).join('\n');
   const otherText = otherSections.map(renderSection).join('\n\n');
   const separator = '-------------------------------------------------';
 

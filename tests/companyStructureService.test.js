@@ -197,7 +197,7 @@ test('Company Structure quotes every category heading and indents every non-mech
   const description = embeds.map(embed => embed.toJSON().description || '').join('\n');
 
   assert.ok(description.includes(
-    '> **<@&1432365826136080625>**\n　• Kevin\\_Monterrey\n\n> **<@&1414623053471547474>**\n　• Maya\\_Florenzia'
+    '> **<@&1432365826136080625>**\n　• Kevin\\_Monterrey\n> **<@&1414623053471547474>**\n　• Maya\\_Florenzia'
   ));
 
   const [managementBlock, otherBlock] = description.split('\n\n-------------------------------------------------\n\n');
@@ -516,3 +516,17 @@ test('Mechanic Division has compact spacing between workshop groups', async () =
   ));
   assert.doesNotMatch(block, /Maya\\_Florenzia\n\n　<@&/);
 });
+
+test('management categories render continuously while non-management categories keep their spacing', async () => {
+  const { guild, config } = makeRuntime();
+  const snapshot = await buildCompanyStructureSnapshot(guild, config);
+  const embeds = buildCompanyStructureEmbeds(snapshot, { ...config, bannerUrl: null, lastUpdatedAt: null });
+  const description = embeds.map(embed => embed.toJSON().description || '').join('\n');
+  const [managementBlock, otherBlock] = description.split('\n\n-------------------------------------------------\n\n');
+
+  assert.ok(managementBlock);
+  assert.match(managementBlock, /> \*\*<@&1432365826136080625>\*\*\n　• Kevin\\_Monterrey\n> \*\*<@&1414623053471547474>\*\*\n　• Maya\\_Florenzia/);
+  assert.doesNotMatch(managementBlock, /\\n\\n> \*\*</);
+  assert.ok(otherBlock?.includes('> **<@&1414623346452336823>**\n　• Maya\\_Florenzia'));
+});
+

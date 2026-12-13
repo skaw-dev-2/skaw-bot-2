@@ -474,7 +474,7 @@ test('Mechanic Division renders Division, indented Workshop headings, and tree-s
   const description = embeds.map(embed => embed.toJSON().description || '').join('\n');
 
   assert.ok(description.includes(
-    '> **<@&1414623229288513586>**\n\n　　<@&1436228415492456448>\n　└─ Kevin\\_Monterrey'
+    '> **<@&1414623229288513586>**\n　　<@&1436228415492456448>\n　└─ Kevin\\_Monterrey'
   ));
   assert.ok(!description.includes('Kevin\\_Monterrey (<@&1436228415492456448>)'));
 });

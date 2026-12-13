@@ -454,7 +454,7 @@ function renderStructureText(snapshot) {
       // placement is hidden; unassigned mechanics have their own final group.
       const renderTree = rows => rows.map((row, index) => {
         const branch = index === rows.length - 1 ? '└─' : '├─';
-        return '　' + branch + ' ' + escapeMarkdownText(row.name);
+        return '　　' + branch + ' ' + escapeMarkdownText(row.name);
       }).join('\n');
 
       const workshopGroups = workshopSections

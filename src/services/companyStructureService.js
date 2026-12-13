@@ -404,13 +404,10 @@ function renderStructureText(snapshot) {
     }
   }
 
-  let isFirstHeading = true;
   const renderSection = section => {
+    // All Company Structure categories use the same quoted heading style.
     // Always render the configured Discord role as a real role mention.
-    // Category titles are management metadata; using them here would show
-    // plain text instead of the role tag.
-    const heading = (isFirstHeading ? '' : '> ') + '**<@&' + section.roleId + '>**';
-    isFirstHeading = false;
+    const heading = '> **<@&' + section.roleId + '>**';
 
     const nameQueuesByName = new Map();
     for (const entry of section.memberEntries || []) {
@@ -476,13 +473,13 @@ function renderStructureText(snapshot) {
     }
 
     const memberLines = memberRows.length > 0
-      ? memberRows.map(({ name }) => '• ' + escapeMarkdownText(name)).join('\n')
-      : 'N/A';
-    return heading + '\n' + memberLines;
+      ? memberRows.map(({ name }) => '　• ' + escapeMarkdownText(name)).join('\n')
+      : '　N/A';
+    return heading + '\n\n' + memberLines;
   };
 
-  const managementText = managementSections.map(renderSection).join('\n');
-  // Keep the non-management sections spaced for readability; only management is compact.
+  // Keep equal spacing between every management title and member list.
+  const managementText = managementSections.map(renderSection).join('\n\n');
   const otherText = otherSections.map(renderSection).join('\n\n');
   const separator = '-------------------------------------------------';
 

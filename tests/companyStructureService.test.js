@@ -185,25 +185,31 @@ test('custom category titles still render as Discord role mentions in Company St
   const embeds = buildCompanyStructureEmbeds(snapshot, { ...config, bannerUrl: null, lastUpdatedAt: null });
   const description = embeds.map(embed => embed.toJSON().description || '').join('\n');
 
-  assert.ok(description.includes('**<@&1432365826136080625>**'));
+  assert.ok(description.includes('> **<@&1432365826136080625>**'));
   assert.ok(!description.includes('**Modshoper | SKAW**'));
 });
 
 
-test('Company Structure compacts only management, preserves spacing in non-management sections, and adds a divider', async () => {
+test('Company Structure quotes every category heading and indents every non-mechanic roster with consistent spacing', async () => {
   const { guild, config } = makeRuntime();
   const snapshot = await buildCompanyStructureSnapshot(guild, config);
   const embeds = buildCompanyStructureEmbeds(snapshot, { ...config, bannerUrl: null, lastUpdatedAt: null });
   const description = embeds.map(embed => embed.toJSON().description || '').join('\n');
 
-  assert.ok(description.includes('**<@&1432365826136080625>**\n• Kevin\\_Monterrey\n> **<@&1414623053471547474>**\n• Maya\\_Florenzia'));
+  assert.ok(description.includes(
+    '> **<@&1432365826136080625>**\n\n　• Kevin\\_Monterrey\n\n> **<@&1414623053471547474>**\n\n　• Maya\\_Florenzia'
+  ));
+
   const [managementBlock, otherBlock] = description.split('\n\n-------------------------------------------------\n\n');
   assert.ok(managementBlock);
   assert.ok(otherBlock);
-  assert.ok(!managementBlock.includes('\n\n> **'));
-  assert.ok(description.includes('• Maya\\_Florenzia\n\n-------------------------------------------------\n\n> **<@&1414623346452336823>**'));
-  assert.ok(description.includes('> **<@&1414623229288513586>**\n　<@&1436228415492456448>\n　└─ Kevin\\_Monterrey'));
-  assert.ok(description.includes('• Maya\\_Florenzia\n\n> **<@&1414623229288513586>**'));
+  assert.ok(otherBlock.includes(
+    '> **<@&1414623346452336823>**\n\n　• Maya\\_Florenzia'
+  ));
+  assert.ok(description.includes(
+    '> **<@&1414623229288513586>**\n　<@&1436228415492456448>\n　└─ Kevin\\_Monterrey'
+  ));
+  assert.ok(!description.includes('**<@&1432365826136080625>**\n•'));
   assert.ok(!description.includes('> **<@&1436228415492456448>**'));
 });
 

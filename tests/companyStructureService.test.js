@@ -479,27 +479,34 @@ test('Mechanic Division renders Division, indented Workshop headings, and tree-s
   assert.ok(!description.includes('Kevin\\_Monterrey (<@&1436228415492456448>)'));
 });
 
+
 test('Mechanic Division has compact spacing between workshop groups', async () => {
   const { guild, config, sourceMembers } = makeRuntime();
+  const workshop2Id = '1436228814949715998';
   config.sections = [...config.sections, {
     key: 'workshop-2',
     title: 'Workshop 2',
-    roleId: ROLE.workshop1 === '1436228415492456448' ? '1436228814949715998' : ROLE.workshop1,
+    roleId: workshop2Id,
     kind: 'workshop',
     order: 312,
     enabled: true,
   }];
-  const workshop2Id = '1436228814949715998';
   guild.roles.cache.set(workshop2Id, { id: workshop2Id, name: 'Workshop 2' });
+
+  sourceMembers[0].roles = sourceMembers[0].roles.filter(roleId => roleId !== ROLE.workshop1);
+  sourceMembers[0].roles.push(workshop2Id);
   sourceMembers[1].roles.push(ROLE.mechanicDivision, ROLE.workshop1);
+  sourceMembers[0].roles = [...new Set(sourceMembers[0].roles)];
   sourceMembers[1].roles = [...new Set(sourceMembers[1].roles)];
+
   const snapshot = await buildCompanyStructureSnapshot(guild, config);
   const embeds = buildCompanyStructureEmbeds(snapshot, { ...config, bannerUrl: null, lastUpdatedAt: null });
   const description = embeds.map(embed => embed.toJSON().description || '').join('\n');
   const block = description.split('**<@&1414623229288513586>**')[1];
 
   assert.ok(block);
-  assert.doesNotMatch(block, /\\n\\n　　<@&/);
-  assert.match(block, /　　<@&1436228415492456448>\n　└─/);
+  assert.ok(block.includes(
+    '　　<@&1436228415492456448>\n　└─ Maya\\_Florenzia\n　　<@&1436228814949715998>\n　└─ Kevin\\_Monterrey'
+  ));
+  assert.doesNotMatch(block, /\n\n　　<@&/);
 });
-\n

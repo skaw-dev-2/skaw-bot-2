@@ -119,7 +119,7 @@ test('unassigned mechanics stay in Mechanic Division while empty workshop sectio
   const description = embeds.map(embed => embed.toJSON().description || '').join('\n');
 
   assert.match(description, /> \*\*<@&1414623229288513586>\*\*/);
-  assert.match(description, /　　\*\*UNASSIGNED\*\*\n　　└─ Kevin\\_Monterrey/);
+  assert.match(description, /　\*\*UNASSIGNED\*\*\n　└─ Kevin\\_Monterrey/);
   assert.doesNotMatch(description, /\*\*<@&1436228415492456448>\*\*/);
   assert.doesNotMatch(description, /N\/A/);
 });
@@ -164,9 +164,9 @@ test('Mechanic Division roster sorts by lowest Workshop number and shows multipl
   const mechanicBlock = description.split('**<@&1414623229288513586>**')[1]?.split('\n\n> **')[0];
 
   assert.ok(mechanicBlock);
-  assert.ok(mechanicBlock.indexOf('　　<@&1436228415492456448>\n　　└─ Maya\\_Florenzia')
-    < mechanicBlock.indexOf('　　<@&1436228814949715998>\n　　└─ Kevin\\_Monterrey'));
-  assert.ok(mechanicBlock.includes('　　<@&1436228874823405589>\n　　└─ Maya\\_Florenzia'));
+  assert.ok(mechanicBlock.indexOf('　<@&1436228415492456448>\n　└─ Maya\\_Florenzia')
+    < mechanicBlock.indexOf('　<@&1436228814949715998>\n　└─ Kevin\\_Monterrey'));
+  assert.ok(mechanicBlock.includes('　<@&1436228874823405589>\n　└─ Maya\\_Florenzia'));
   assert.ok(!mechanicBlock.includes('Maya\\_Florenzia (<@&'));
   assert.ok(!description.includes('> **<@&1436228415492456448>**'));
   assert.ok(!description.includes('> **<@&1436228814949715998>**'));
@@ -202,7 +202,7 @@ test('Company Structure compacts only management, preserves spacing in non-manag
   assert.ok(otherBlock);
   assert.ok(!managementBlock.includes('\n\n> **'));
   assert.ok(description.includes('• Maya\\_Florenzia\n\n-------------------------------------------------\n\n> **<@&1414623346452336823>**'));
-  assert.ok(description.includes('> **<@&1414623229288513586>**\n　　<@&1436228415492456448>\n　　└─ Kevin\\_Monterrey'));
+  assert.ok(description.includes('> **<@&1414623229288513586>**\n　<@&1436228415492456448>\n　└─ Kevin\\_Monterrey'));
   assert.ok(description.includes('• Maya\\_Florenzia\n\n> **<@&1414623229288513586>**'));
   assert.ok(!description.includes('> **<@&1436228415492456448>**'));
 });
@@ -474,7 +474,7 @@ test('Mechanic Division renders Division, indented Workshop headings, and tree-s
   const description = embeds.map(embed => embed.toJSON().description || '').join('\n');
 
   assert.ok(description.includes(
-    '> **<@&1414623229288513586>**\n　　<@&1436228415492456448>\n　　└─ Kevin\\_Monterrey'
+    '> **<@&1414623229288513586>**\n　<@&1436228415492456448>\n　└─ Kevin\\_Monterrey'
   ));
   assert.ok(!description.includes('Kevin\\_Monterrey (<@&1436228415492456448>)'));
 });
@@ -506,7 +506,7 @@ test('Mechanic Division has compact spacing between workshop groups', async () =
 
   assert.ok(block);
   assert.ok(block.includes(
-    '　　<@&1436228415492456448>\n　　└─ Maya\\_Florenzia\n　　<@&1436228814949715998>\n　　└─ Kevin\\_Monterrey'
+    '　<@&1436228415492456448>\n　└─ Maya\\_Florenzia\n　<@&1436228814949715998>\n　└─ Kevin\\_Monterrey'
   ));
-  assert.doesNotMatch(block, /Maya\\_Florenzia\n\n　　<@&/);
+  assert.doesNotMatch(block, /Maya\\_Florenzia\n\n　<@&/);
 });

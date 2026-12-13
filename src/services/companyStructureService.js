@@ -454,7 +454,7 @@ function renderStructureText(snapshot) {
       // placement is hidden; unassigned mechanics have their own final group.
       const renderTree = rows => rows.map((row, index) => {
         const branch = index === rows.length - 1 ? '└─' : '├─';
-        return '　　' + branch + ' ' + escapeMarkdownText(row.name);
+        return '　' + branch + ' ' + escapeMarkdownText(row.name);
       }).join('\n');
 
       const workshopGroups = workshopSections
@@ -463,16 +463,16 @@ function renderStructureText(snapshot) {
           rows: memberRows.filter(row => row.workshopRoleIds.includes(workshop.roleId)),
         }))
         .filter(group => group.rows.length > 0)
-        .map(({ workshop, rows }) => '　　<@&' + workshop.roleId + '>\n' + renderTree(rows));
+        .map(({ workshop, rows }) => '　<@&' + workshop.roleId + '>\n' + renderTree(rows));
 
       const unassignedRows = memberRows.filter(row => row.workshopRoleIds.length === 0);
       if (unassignedRows.length > 0) {
-        workshopGroups.push('　　**UNASSIGNED**\n' + renderTree(unassignedRows));
+        workshopGroups.push('　**UNASSIGNED**\n' + renderTree(unassignedRows));
       }
 
       return heading + (workshopGroups.length > 0
         ? '\n' + workshopGroups.join('\n')
-        : '\n　　No personnel assigned.');
+        : '\n　No personnel assigned.');
     }
 
     const memberLines = memberRows.length > 0

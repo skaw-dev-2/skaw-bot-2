@@ -475,7 +475,7 @@ function renderStructureText(snapshot) {
     const memberLines = memberRows.length > 0
       ? memberRows.map(({ name }) => '　• ' + escapeMarkdownText(name)).join('\n')
       : '　N/A';
-    return heading + '\n\n' + memberLines;
+    return heading + '\n' + memberLines;
   };
 
   // Keep equal spacing between every management title and member list.

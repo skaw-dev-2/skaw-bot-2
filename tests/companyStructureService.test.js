@@ -197,14 +197,14 @@ test('Company Structure quotes every category heading and indents every non-mech
   const description = embeds.map(embed => embed.toJSON().description || '').join('\n');
 
   assert.ok(description.includes(
-    '> **<@&1432365826136080625>**\n\n　• Kevin\\_Monterrey\n\n> **<@&1414623053471547474>**\n\n　• Maya\\_Florenzia'
+    '> **<@&1432365826136080625>**\n　• Kevin\\_Monterrey\n\n> **<@&1414623053471547474>**\n　• Maya\\_Florenzia'
   ));
 
   const [managementBlock, otherBlock] = description.split('\n\n-------------------------------------------------\n\n');
   assert.ok(managementBlock);
   assert.ok(otherBlock);
   assert.ok(otherBlock.includes(
-    '> **<@&1414623346452336823>**\n\n　• Maya\\_Florenzia'
+    '> **<@&1414623346452336823>**\n　• Maya\\_Florenzia'
   ));
   assert.ok(description.includes(
     '> **<@&1414623229288513586>**\n　<@&1436228415492456448>\n　└─ Kevin\\_Monterrey'

@@ -7,6 +7,13 @@ on:
       - main
     paths:
       - 'src/commands/Utility/employee-logs.js'
+      - 'src/commands/Utility/mechanic-duty.js'
+      - 'src/services/mechanicDutyService.js'
+      - 'src/events/messageUpdate.js'
+      - 'src/events/messageDelete.js'
+      - 'src/events/guildMemberRemove.js'
+      - 'src/app.js'
+      - 'src/tests/mechanicDutyService.test.js'
       - 'src/services/autoResponderService.js'
       - 'src/services/autoResponderPanelService.js'
       - 'src/events/messageCreate.js'

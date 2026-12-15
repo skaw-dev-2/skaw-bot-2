@@ -84,3 +84,5 @@ jobs:
         run: npm run test:employee-logs
       - name: Run Auto Responder tests
         run: npm run test:auto-responder
+      - name: Run Mechanic Duty tests
+        run: npm run test:mechanic-duty

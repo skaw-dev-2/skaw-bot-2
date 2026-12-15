@@ -19,13 +19,14 @@ const R = {
     truckerJunior: '1414629772218339480',
     warning1: '1429470453575061515',
     warning2: '1429470577286189176',
+    warning3: '1582353228131999764',
     blacklist: '1414628838557614222',
 };
 
 const types = decisions => decisions.map(item => item.type);
 
-test('catalog contains the 37 supplied SKAW roles', () => {
-    assert.equal(Object.keys(SKAW_EMPLOYEE_ROLE_CATALOG).length, 37);
+test('catalog contains the 38 supplied SKAW roles', () => {
+    assert.equal(Object.keys(SKAW_EMPLOYEE_ROLE_CATALOG).length, 38);
     assert.equal(SKAW_EMPLOYEE_ROLE_CATALOG[R.mechanicTrainee].name, 'Mechanic Traine | SKAW');
 });
 
@@ -123,7 +124,7 @@ test('Adding a Warning role creates a Warning record with the correct level', ()
         '12345678901234567',
     );
     assert.deepEqual(types(decisions), ['warning']);
-    assert.equal(decisions[0].data.warn, '2/2');
+    assert.equal(decisions[0].data.warn, '2/3');
 });
 
 test('Warning 2/3 to Warning 3/3 records the final warning level', () => {
@@ -153,7 +154,7 @@ const renderSamples = [
     ['dismissal', { userId: '12345678901234567', position: R.mechanicSenior }, 'EMPLOYEE DISMISSAL'],
     ['resignation', { userId: '12345678901234567', position: R.mechanicSenior }, 'EMPLOYEE RESIGNATION'],
     ['mutation', { userId: '12345678901234567', fromRole: R.mechanicSenior, toRole: R.truckerJunior }, 'EMPLOYEE MUTATION'],
-    ['warning', { userId: '12345678901234567', position: R.mechanicSenior, warn: '1/2' }, 'EMPLOYEE WARNING'],
+    ['warning', { userId: '12345678901234567', position: R.mechanicSenior, warn: '1/3' }, 'EMPLOYEE WARNING'],
     ['blacklist', { userId: '12345678901234567', position: R.mechanicSenior }, 'PERSONNEL BLACKLIST'],
     ['others', { userId: '12345678901234567', position: R.mechanicSenior, activityTitle: 'Special Activity', activityDescription: 'Additional activity detail.' }, 'OTHER EMPLOYEE ACTIVITY'],
 ];

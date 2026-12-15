@@ -2,6 +2,7 @@ import { Events } from 'discord.js';
 import { logEvent, EVENT_TYPES } from '../services/loggingService.js';
 import { logger } from '../utils/logger.js';
 import { formatLogLine } from '../utils/logging/logEmbeds.js';
+import { handleMechanicDutyMessageUpdate } from '../services/mechanicDutyService.js';
 
 const MAX_LOGGED_EDIT_CONTENT_LENGTH = 512;
 
@@ -13,6 +14,7 @@ export default {
     try {
       if (!newMessage.guild || newMessage.author?.bot) return;
 
+      await handleMechanicDutyMessageUpdate(oldMessage, newMessage);
       if (oldMessage.content === newMessage.content) return;
 
       const metaLines = [

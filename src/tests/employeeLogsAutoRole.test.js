@@ -126,6 +126,16 @@ test('Adding a Warning role creates a Warning record with the correct level', ()
     assert.equal(decisions[0].data.warn, '2/2');
 });
 
+test('Warning 2/3 to Warning 3/3 records the final warning level', () => {
+    const decisions = classifyEmployeeRoleChange(
+        [R.mechanicDivision, R.mechanicSenior, R.warning2],
+        [R.mechanicDivision, R.mechanicSenior, R.warning3],
+        '12345678901234567',
+    );
+    assert.deepEqual(types(decisions), ['warning']);
+    assert.equal(decisions[0].data.warn, '3/3');
+});
+
 test('Adding Blacklist role creates one Blacklist record', () => {
     const decisions = classifyEmployeeRoleChange(
         [R.mechanicDivision, R.mechanicSenior],

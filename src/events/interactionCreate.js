@@ -20,6 +20,7 @@ import { isCollectorManagedComponent } from '../utils/collectorComponents.js';
 import { ResponseCoordinator } from '../utils/responseCoordinator.js';
 import { enforceDefaultCommandPermissions } from '../utils/permissionGuard.js';
 import { handleEmployeeLogsComponent } from '../services/employeeLogsInteractionService.js';
+import { isMechanicDutyInteraction, handleMechanicDutyInteraction } from '../services/mechanicDutyService.js';
 import { handleAutoResponderInteraction } from '../services/autoResponderPanelService.js';
 import { handleRoleTemplateInteraction } from '../services/roleTemplatePanelService.js';
 import { handleMessageManagerInteraction, isMessageManagerInteraction } from '../commands/Utility/message.js';
@@ -64,6 +65,12 @@ export default {
       try {
         InteractionHelper.patchInteractionResponses(interaction);
         ResponseCoordinator.attach(interaction);
+
+        // Mechanic Duty dismissal approval/rejection controls remain persistent after restarts.
+        if (isMechanicDutyInteraction(interaction)) {
+          await handleMechanicDutyInteraction(interaction, client);
+          return;
+        }
 
         // SKAW Staff Request controls remain persistent after bot restarts.
         if (isStaffRequestInteraction(interaction)) {

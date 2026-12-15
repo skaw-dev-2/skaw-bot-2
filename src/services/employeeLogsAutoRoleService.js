@@ -58,8 +58,9 @@ export const SKAW_EMPLOYEE_ROLE_CATALOG = Object.freeze({
 
     '1456912660510543945': { name: 'Builder 👷 | SKAW', domain: 'builder', level: 1, kind: 'position', active: true, position: true },
 
-    '1429470453575061515': { name: 'Warning (1/2) | SKAW', kind: 'warning', warn: '1/2', active: false, position: false },
-    '1429470577286189176': { name: 'Warning (2/2) | SKAW', kind: 'warning', warn: '2/2', active: false, position: false },
+    '1429470453575061515': { name: 'Warning (1/3) | SKAW', kind: 'warning', warn: '1/3', active: false, position: false },
+    '1429470577286189176': { name: 'Warning (2/3) | SKAW', kind: 'warning', warn: '2/3', active: false, position: false },
+    '1582353228131999764': { name: 'Warning (3/3) | SKAW', kind: 'warning', warn: '3/3', active: false, position: false },
     '1414628838557614222': { name: 'Blacklist', kind: 'blacklist', active: false, position: false },
     '1429469335654633593': { name: 'Retired Employe | SKAW', kind: 'retired', active: false, position: false },
     '1415329997396119603': { name: 'Civilian | SKAW', kind: 'civilian', active: false, position: false },

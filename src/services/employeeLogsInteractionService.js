@@ -119,7 +119,7 @@ function buildModal(session) {
         );
     } else if (session.type === 'warning') {
         modal.addComponents(
-            textInput('warn', 'Warning Level (e.g. 1/2)', '1/2', true, TextInputStyle.Short, 10, session.data.warn || '1/2'),
+            textInput('warn', 'Warning Level (e.g. 1/3)', '1/3', true, TextInputStyle.Short, 10, session.data.warn || '1/3'),
             textInput('reason', 'Reason / Observation', 'Explain the warning clearly.', true, TextInputStyle.Paragraph, 750, session.data.reason),
             textInput('notes', 'Additional Notes (optional)', 'Optional supporting details.', false, TextInputStyle.Paragraph, 600, session.data.notes),
         );
@@ -614,7 +614,7 @@ function buildRegistryForm(category, session) {
         addInput('level', 'Rank level (1–100)', 'Use higher numbers for higher ranks', true, 3, session.existing?.level == null ? '' : String(session.existing.level));
     }
     if (category === 'warning') {
-        addInput('warn', 'Warning level (e.g. 1/2)', '1/2', true, 10, session.existing?.warn || '');
+        addInput('warn', 'Warning level (e.g. 1/3)', '1/3', true, 10, session.existing?.warn || '');
     }
     addInput('note', 'Internal note (optional)', 'Optional admin reference; not shown in public logs', false, 100, session.existing?.note || '');
     return modal;

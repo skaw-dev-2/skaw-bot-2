@@ -1,0 +1,146 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+    MECHANIC_DUTY,
+    getMechanicDutyState,
+    mapMechanicDutyThread,
+    normalizeMechanicIcName,
+    parseMechanicDutyReport,
+} from '../services/mechanicDutyService.js';
+
+const GUILD_ID = '77777777777777777';
+const MEMBER_ID = '12345678901234567';
+const THREAD_ID = '88888888888888888';
+
+function createRuntime() {
+    const store = new Map();
+    const thread = {
+        id: THREAD_ID,
+        parentId: MECHANIC_DUTY.forumChannelId,
+        name: 'Jimi_Oscar (WS 3)',
+        isThread: () => true,
+        messages: {
+            async fetch() {
+                const items = new Map();
+                items.size = 0;
+                return items;
+            },
+        },
+    };
+    const dashboardMessages = [];
+    const dashboardChannel = {
+        id: MECHANIC_DUTY.managementChannelId,
+        guildId: GUILD_ID,
+        isTextBased: () => true,
+        isDMBased: () => false,
+        permissionsFor: () => ({ has: () => true }),
+        messages: {
+            async fetch() {
+                return dashboardMessages.find(item => item.id === 'dashboard') || null;
+            },
+        },
+        async send(payload) {
+            const message = {
+                id: 'dashboard',
+                payload,
+                async edit(next) { this.payload = { ...this.payload, ...next }; return this; },
+            };
+            dashboardMessages.push(message);
+            return message;
+        },
+    };
+    const roles = new Map([
+        [MECHANIC_DUTY.mechanicDivisionRoleId, { id: MECHANIC_DUTY.mechanicDivisionRoleId }],
+        [MECHANIC_DUTY.managementRoleId, { id: MECHANIC_DUTY.managementRoleId }],
+        [MECHANIC_DUTY.workshopOwnerRoleId, { id: MECHANIC_DUTY.workshopOwnerRoleId }],
+        [MECHANIC_DUTY.absenceRoleId, { id: MECHANIC_DUTY.absenceRoleId }],
+        [MECHANIC_DUTY.civilianRoleId, { id: MECHANIC_DUTY.civilianRoleId }],
+        ...Object.values(MECHANIC_DUTY.warningRoleIds).map(id => [id, { id }]),
+    ]);
+    const member = {
+        id: MEMBER_ID,
+        displayName: 'Different Discord Nickname',
+        roles: { cache: new Set([MECHANIC_DUTY.mechanicDivisionRoleId]) },
+    };
+    const client = {
+        db: {
+            isDegraded: () => false,
+            isAvailable: () => true,
+            async get(key, fallback = null) {
+                return store.has(key) ? structuredClone(store.get(key)) : fallback;
+            },
+            async set(key, value) { store.set(key, structuredClone(value)); },
+        },
+        channels: {
+            async fetch(id) {
+                if (id === THREAD_ID) return thread;
+                if (id === MECHANIC_DUTY.managementChannelId) return dashboardChannel;
+                return null;
+            },
+        },
+    };
+    const guild = {
+        id: GUILD_ID,
+        roles: { cache: roles },
+        members: { cache: new Map([[MEMBER_ID, member]]), async fetch(id) { return id === MEMBER_ID ? member : null; } },
+        channels: { async fetch(id) { return id === MECHANIC_DUTY.managementChannelId ? dashboardChannel : null; } },
+    };
+    return { client, guild, member, thread, store, dashboardMessages };
+}
+
+test('underscore, dash and spaces in IC names are treated as the same name', () => {
+    assert.equal(normalizeMechanicIcName('Jimi_Oscar'), normalizeMechanicIcName('jimi oscar'));
+    assert.equal(normalizeMechanicIcName('Jimi-Oscar'), normalizeMechanicIcName(' JIMI   OSCAR '));
+});
+
+test('a report is valid only when the template and all three fields match the mapped IC name', () => {
+    const report = [
+        '** FORMAT SS SUBMIT REPORT DUTY **',
+        '',
+        '> Nama           : Jimi Oscar',
+        '> Tgl Submit    : 15/12/2026',
+        '> Jam Submit  : 14:30',
+    ].join('\n');
+    const parsed = parseMechanicDutyReport(report, 'Jimi_Oscar');
+    assert.equal(parsed.valid, true);
+    assert.equal(parsed.fields.name, 'Jimi Oscar');
+    assert.equal(parsed.fields.submitDate, '15/12/2026');
+    assert.equal(parsed.fields.submitTime, '14:30');
+});
+
+test('a normal message, incomplete template or different IC name is not a valid report', () => {
+    assert.equal(parseMechanicDutyReport('Izin telat report ya', 'Jimi_Oscar').valid, false);
+    const incomplete = '** FORMAT SS SUBMIT REPORT DUTY **\n> Nama: Jimi Oscar\n> Tgl Submit: 15/12/2026';
+    assert.equal(parseMechanicDutyReport(incomplete, 'Jimi_Oscar').reason, 'incomplete-fields');
+    const wrongName = '** FORMAT SS SUBMIT REPORT DUTY **\n> Nama: Jimi Alex\n> Tgl Submit: 15/12/2026\n> Jam Submit: 14:30';
+    assert.equal(parseMechanicDutyReport(wrongName, 'Jimi_Oscar').reason, 'name-mismatch');
+});
+
+test('the feature is disabled by default and the management mapping is stored by Discord user ID', async () => {
+    const { client, guild, store, thread } = createRuntime();
+    const initial = await getMechanicDutyState(client, GUILD_ID);
+    assert.equal(initial.enabled, false);
+
+    const mechanic = await mapMechanicDutyThread(client, guild, {
+        mechanicUserId: MEMBER_ID,
+        threadId: THREAD_ID,
+        icName: 'Jimi_Oscar',
+        actorId: '99999999999999999',
+    });
+    assert.equal(mechanic.userId, MEMBER_ID);
+    assert.equal(mechanic.threadId, THREAD_ID);
+    assert.equal(mechanic.icName, 'Jimi_Oscar');
+    assert.equal(mechanic.workshop, 'WS 3');
+
+    const saved = await client.db.get('guild:' + GUILD_ID + ':mechanic_duty:v1');
+    assert.equal(saved.enabled, false);
+    assert.equal(saved.mechanics[MEMBER_ID].threadId, thread.id);
+    assert.ok(saved.mechanics[MEMBER_ID].nextWarningAt > saved.mechanics[MEMBER_ID].monitoringSince);
+});
+
+test('role and channel IDs are fixed to the Management-provided SKAW configuration', () => {
+    assert.equal(MECHANIC_DUTY.forumChannelId, '1536249043481530438');
+    assert.equal(MECHANIC_DUTY.managementChannelId, '1568057642231009280');
+    assert.equal(MECHANIC_DUTY.warningRoleIds[3], '1582353228131999764');
+    assert.equal(MECHANIC_DUTY.civilianRoleId, '1415329997396119603');
+});

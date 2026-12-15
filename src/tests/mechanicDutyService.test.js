@@ -21,9 +21,7 @@ function createRuntime() {
         isThread: () => true,
         messages: {
             async fetch() {
-                const items = new Map();
-                items.size = 0;
-                return items;
+                return { size: 0, values: () => [] };
             },
         },
     };

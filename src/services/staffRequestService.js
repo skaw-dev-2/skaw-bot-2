@@ -678,14 +678,6 @@ export function buildStaffRequestEmbed(request) {
     .setFooter({ text: 'SKAW GROUP · PEOPLE OPERATIONS' })
     .setTimestamp(request.createdAt ? new Date(request.createdAt) : new Date());
 
-  if (request.type === 'unwarning' && request.status === 'approved') {
-    const removed = request.unwarningRoleRemoved === true || Boolean(request.unwarningRoleRemovedAt);
-    embed.addFields({
-      name: 'Warning Role',
-      value: removed ? '✅ Successfully removed' : '⏳ Removal pending automatic retry',
-      inline: false,
-    });
-  }
   if (request.reviewedBy) embed.addFields({ name: 'Reviewed By', value: '<@' + String(request.reviewedBy) + '>', inline: true });
   if (request.reviewReason) {
     embed.addFields({

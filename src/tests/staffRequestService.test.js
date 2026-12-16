@@ -141,11 +141,11 @@ test('Un Warning automatically resolves the highest active Warning stage on the 
 
 test('members without a Warning role receive a clear Un Warning explanation', () => {
   const message = buildUnwarningUnavailableMessage();
-  assert.match(message, /belum memiliki Warning aktif di SKAW Group/i);
-  assert.match(message, /Warning \\(1\\/3\\) \\| SKAW/);
-  assert.match(message, /Warning \\(2\\/3\\) \\| SKAW/);
-  assert.match(message, /Warning \\(3\\/3\\) \\| SKAW/);
-  assert.match(message, /pengajuan tidak dapat dilanjutkan/i);
+  assert.ok(message.includes('belum memiliki Warning aktif di SKAW Group'));
+  assert.ok(message.includes('Warning (1/3) | SKAW'));
+  assert.ok(message.includes('Warning (2/3) | SKAW'));
+  assert.ok(message.includes('Warning (3/3) | SKAW'));
+  assert.ok(message.includes('pengajuan tidak dapat dilanjutkan'));
 });
 
 test('custom registered division roles are resolved', () => {

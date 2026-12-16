@@ -175,6 +175,33 @@ test('publishing an automatic-style warning includes Edit controls in the initia
         || (component.data?.label ?? component.label) === 'Audit Trail'));
 });
 
+test('Un Warning Employee Log uses the existing Warning channel as its default destination', async () => {
+    const { client, message, guild, store, channel } = createMockRuntime();
+    const config = store.get('guild:' + guild.id + ':employee_logs');
+    config.channels.warning = channel.id;
+    store.set('guild:' + guild.id + ':employee_logs', config);
+
+    const result = await sendEmployeeLog(client, guild, 'unwarning', {
+        userId: '12345678901234567',
+        displayName: 'Kevin Monterrey',
+        position: '1414629366574354512',
+        warningRoleId: '1429470577286189176',
+        warningLevel: '2/3',
+        reason: 'Approved by Management.',
+        notes: 'Request ID: SKAW-UNW-TEST',
+        automatic: true,
+        recordedBy: '12345678901234567',
+    });
+    const description = message.payload.embeds[0]?.data?.description ?? message.payload.embeds[0]?.description;
+    assert.equal(result.channel.id, channel.id);
+    assert.match(description, /EMPLOYEE UN WARNING/);
+    assert.match(description, /Warning Role Removed.*<@&1429470577286189176>/);
+    assert.match(description, /Warning Level.*2\/3/);
+    assert.match(description, /SKAW-UNW-TEST/);
+    const saved = await getEmployeeLogRecord(client, guild.id, result.recordId);
+    assert.equal(saved.type, 'unwarning');
+});
+
 test('repair restores missing Edit/Audit buttons on an existing warning without changing its Record ID', async () => {
     const { client, message, guild, store, channel } = createMockRuntime();
     const config = store.get('guild:' + guild.id + ':employee_logs');

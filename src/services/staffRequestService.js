@@ -5,6 +5,7 @@ import {
   RoleSelectMenuBuilder, StringSelectMenuBuilder, TextInputBuilder, TextInputStyle,
 } from 'discord.js';
 import { SKAW_EMPLOYEE_ROLE_CATALOG } from './employeeLogsAutoRoleService.js';
+import { sendEmployeeLog } from './employeeLogsService.js';
 import { getEmployeeRoleRegistry, BASE_EMPLOYEE_ROLE } from './employeeRoleRegistryService.js';
 import { logger } from '../utils/logger.js';
 
@@ -993,6 +994,29 @@ async function applyApprovedUnwarningRoleRemoval(guild, request) {
   return true;
 }
 
+async function publishApprovedUnwarningEmployeeLog(client, guild, request) {
+  const warningRoleId = String(request.warningRoleId || '');
+  const warningLevel = String(request.warningLevel || STAFF_REQUEST_WARNING_ROLE_DETAILS[warningRoleId]?.level || '');
+  const notes = [
+    'Staff Request ID: ' + String(request.requestId || 'N/A'),
+    'Original Warning Reason: ' + String(request.warningReason || 'Not recorded'),
+    request.note ? 'Applicant Note: ' + String(request.note) : '',
+    request.reviewReason ? 'Management Note: ' + String(request.reviewReason) : '',
+  ].filter(Boolean).join('\n');
+
+  return sendEmployeeLog(client, guild, 'unwarning', {
+    userId: String(request.applicantId),
+    displayName: String(request.applicantName || ''),
+    position: request.divisionRoleId || '',
+    warningRoleId,
+    warningLevel,
+    reason: String(request.reason || 'Un Warning approved by Management.'),
+    notes,
+    recordedBy: String(request.reviewedBy || ''),
+    automatic: true,
+  });
+}
+
 export function buildStaffRequestDecisionRows(request) {
   const template = REQUEST_TYPES[request.type];
   if (!template) throw new Error('Jenis pengajuan tidak dikenal.');
@@ -1433,6 +1457,13 @@ async function finalizeDecision(client, interaction, requestId, status, reason =
             WHERE id=$1 AND status='approved'`,
           [String(request.id)],
         );
+        await publishApprovedUnwarningEmployeeLog(client, interaction.guild, request).catch(error => {
+          logger.warn('Un Warning role was removed but Employee Logs publication failed', {
+            requestId: request.requestId,
+            applicantId: request.applicantId,
+            error: error.message,
+          });
+        });
         unwarningRoleRemoved = true;
       } catch (error) {
         unwarningRoleRemoved = false;
@@ -1605,6 +1636,13 @@ export async function checkStaffAbsenceLifecycle(client, now = new Date()) {
           WHERE id=$1 AND status='approved'`,
         [String(request.id)],
       );
+      await publishApprovedUnwarningEmployeeLog(client, guild, request).catch(error => {
+        logger.warn('Retried Un Warning role removal succeeded but Employee Logs publication failed', {
+          requestId: request.requestId,
+          applicantId: request.applicantId,
+          error: error.message,
+        });
+      });
       const updated = { ...request, unwarningRoleRemoved: true };
       const settings = await getStaffRequestSettings(client, request.guildId);
       await updateRequestMessage(client, guild, updated).catch(error => {

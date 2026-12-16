@@ -20,6 +20,7 @@ export const EMPLOYEE_LOG_TYPES = Object.freeze({
     resignation: { label: 'Employee Resignation Record', shortLabel: 'Resignation', title: 'EMPLOYEE RESIGNATION', emoji: '📄', subtitle: 'EMPLOYMENT STATUS UPDATE', channelLabel: 'Resignation channel', roleFields: ['position'], bannerEvent: 'employee-resignation', actorLabel: 'Recorded by' },
     mutation: { label: 'Employee Mutation Notice', shortLabel: 'Mutation', title: 'EMPLOYEE MUTATION', emoji: '🔄', subtitle: 'PERSONNEL REASSIGNMENT', channelLabel: 'Mutation channel', roleFields: ['fromRole', 'toRole'], bannerEvent: 'mutation', actorLabel: 'Recorded by' },
     warning: { label: 'Employee Warning Notice', shortLabel: 'Warning', title: 'EMPLOYEE WARNING', emoji: '⚠️', subtitle: 'OFFICIAL DISCIPLINARY NOTICE', channelLabel: 'Warning channel', roleFields: ['position'], bannerEvent: 'warning', actorLabel: 'Issued by' },
+    unwarning: { label: 'Employee Un Warning Record', shortLabel: 'Un Warning', title: 'EMPLOYEE UN WARNING', emoji: '✅', subtitle: 'DISCIPLINARY STATUS UPDATE', channelLabel: 'Un Warning channel', roleFields: ['position'], bannerEvent: 'unwarning', actorLabel: 'Approved by' },
     blacklist: { label: 'Personnel Blacklist Record', shortLabel: 'Blacklist', title: 'PERSONNEL BLACKLIST', emoji: '🛡️', subtitle: 'OFFICIAL PERSONNEL RESTRICTION', channelLabel: 'Blacklist channel', roleFields: ['position'], bannerEvent: 'blacklist', actorLabel: 'Issued by' },
     others: { label: 'Other Employee Activity', shortLabel: 'Others', title: 'OTHER EMPLOYEE ACTIVITY', emoji: '📝', subtitle: 'GENERAL PERSONNEL RECORD', channelLabel: 'Others channel', roleFields: ['position'], bannerEvent: 'employee-other', actorLabel: 'Recorded by' },
 });
@@ -34,6 +35,7 @@ export const EMPLOYEE_LOG_BANNER_EVENTS = Object.freeze({
     mutation: { label: 'Mutation' },
     dismissal: { label: 'Dismissal' },
     warning: { label: 'Warning' },
+    unwarning: { label: 'Un Warning' },
     blacklist: { label: 'Blacklist' },
 });
 
@@ -58,6 +60,7 @@ function normalizeConfig(input = {}) {
         const channelId = input?.channels?.[type];
         if (typeof channelId === 'string' && SNOWFLAKE_RE.test(channelId)) channels[type] = channelId;
         else if (oldEmployeeChannel && ['sign_in', 'sign_out', 'resignation', 'others'].includes(type)) channels[type] = oldEmployeeChannel;
+        else if (type === 'unwarning' && typeof input?.channels?.warning === 'string' && SNOWFLAKE_RE.test(input.channels.warning)) channels[type] = input.channels.warning;
         const stickerId = input?.stickers?.[type];
         if (typeof stickerId === 'string' && SNOWFLAKE_RE.test(stickerId)) stickers[type] = stickerId;
         else if (oldEmployeeSticker && ['sign_in', 'sign_out', 'resignation', 'others'].includes(type)) stickers[type] = oldEmployeeSticker;
@@ -217,7 +220,7 @@ function getReasonLabel(type) {
     if (type === 'dismissal') return 'Dismissal Reason';
     if (type === 'blacklist') return 'Blacklist Reason';
     if (type === 'resignation') return 'Reason';
-    if (type === 'warning') return 'Reason';
+    if (type === 'warning' || type === 'unwarning') return 'Reason';
     if (type === 'demote') return 'Reason';
     return 'Reason';
 }
@@ -296,6 +299,16 @@ export function buildEmployeeLogBody(type, data = {}) {
             lines.push(`**Warning Level:** ${warn}`);
         }
         addReason();
+    } else if (type === 'unwarning') {
+        lines.push(`**Employee:** ${employee}`);
+        addPosition();
+        const warningRole = optionalRoleMention(data.warningRoleId);
+        if (!warningRole) throw new Error('Warning Role yang dicabut tidak valid.');
+        lines.push(`**Warning Role Removed:** ${warningRole}`);
+        const level = cleanText(data.warningLevel, 'Warning Level', { maxLength: 10 });
+        if (!/^([1-9]\d?)\/([1-9]\d?)$/.test(level)) throw new Error('Warning Level harus berformat seperti 1/2.');
+        lines.push(`**Warning Level:** ${level}`);
+        addReason('Request Reason');
     } else if (type === 'others') {
         lines.push(`**Activity:** ${cleanText(data.activityTitle, 'Activity title', { maxLength: 80 })}`);
         lines.push(`**Employee:** ${employee}`);
@@ -318,6 +331,7 @@ function getActivitySummary(type) {
         resignation: "Official record documenting an employee's resignation.",
         mutation: "Official record documenting an employee's position transfer.",
         warning: "Official notice regarding employee conduct and compliance.",
+        unwarning: "Official record confirming Management-approved removal of an employee Warning status.",
         blacklist: "Restricted personnel record maintained for compliance and security reference.",
         others: "Official record of an additional personnel activity registered by SKAW Management.",
     };
@@ -515,7 +529,7 @@ export async function sendEmployeeLog(client, guild, type, data) {
     if (!template) throw new Error('Jenis log tidak valid.');
     if (!client?.db) throw new Error('Database belum siap. Employee Logs membutuhkan penyimpanan aktif.');
     const config = await getEmployeeLogsConfig(client, guild.id);
-    const channelId = config.channels[type];
+    const channelId = config.channels[type] || (type === 'unwarning' ? config.channels.warning : null);
     if (!channelId) throw new Error(`Channel ${template.shortLabel} belum diatur. Admin perlu menjalankan /epl set-channel.`);
     const channel = await client.channels.fetch(channelId).catch(() => null);
     if (!channel || !channel.isTextBased?.() || channel.isDMBased?.() || channel.guildId !== guild.id) {

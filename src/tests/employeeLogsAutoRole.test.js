@@ -155,11 +155,12 @@ const renderSamples = [
     ['resignation', { userId: '12345678901234567', position: R.mechanicSenior }, 'EMPLOYEE RESIGNATION'],
     ['mutation', { userId: '12345678901234567', fromRole: R.mechanicSenior, toRole: R.truckerJunior }, 'EMPLOYEE MUTATION'],
     ['warning', { userId: '12345678901234567', position: R.mechanicSenior, warn: '1/3' }, 'EMPLOYEE WARNING'],
+    ['unwarning', { userId: '12345678901234567', position: R.mechanicSenior, warningRoleId: R.warning2, warningLevel: '2/3', reason: 'Approved by Management.' }, 'EMPLOYEE UN WARNING'],
     ['blacklist', { userId: '12345678901234567', position: R.mechanicSenior }, 'PERSONNEL BLACKLIST'],
     ['others', { userId: '12345678901234567', position: R.mechanicSenior, activityTitle: 'Special Activity', activityDescription: 'Additional activity detail.' }, 'OTHER EMPLOYEE ACTIVITY'],
 ];
 
-test('all ten activity templates render with the approved heading and divider without body emoji', () => {
+test('all eleven activity templates render with the approved heading and divider without body emoji', () => {
     for (const [type, data, heading] of renderSamples) {
         const embed = buildEmployeeLogEmbed(type, {
             ...data,

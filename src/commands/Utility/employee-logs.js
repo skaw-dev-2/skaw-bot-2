@@ -72,6 +72,7 @@ function buildReportEmbed(index, audit, days) {
             { name: 'Resignations', value: String(counts.resignation || 0), inline: true },
             { name: 'Dismissals', value: String(counts.dismissal || 0), inline: true },
             { name: 'Warnings', value: String(counts.warning || 0), inline: true },
+            { name: 'Un Warnings', value: String(counts.unwarning || 0), inline: true },
             { name: 'Blacklists', value: String(counts.blacklist || 0), inline: true },
             { name: 'Others', value: String(counts.others || 0), inline: true },
         )

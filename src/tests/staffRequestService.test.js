@@ -139,15 +139,10 @@ test('Un Warning automatically resolves the highest active Warning stage on the 
   assert.equal(resolveWarningRoleFromIds([STAFF_REQUEST_BASE_ROLE_ID]), null);
 });
 
-test('members without a Warning role receive a clear Un Warning explanation', () => {
+test('members without a Warning role receive a short Un Warning explanation', () => {
   const message = buildUnwarningUnavailableMessage();
-  assert.ok(message.includes('belum memiliki Warning aktif di SKAW Group'));
-  assert.ok(message.includes('Warning (1/3) | SKAW'));
-  assert.ok(message.includes('Warning (2/3) | SKAW'));
-  assert.ok(message.includes('Warning (3/3) | SKAW'));
-  assert.ok(message.includes('pengajuan tidak dapat dilanjutkan'));
-  assert.ok(message.includes('\n'), 'Message must contain real line breaks.');
-  assert.equal(message.includes('\\n'), false, 'Message must not contain literal backslash-n text.');
+  assert.equal(message, '⛔ Kamu tidak sedang terkena Warning, sehingga tidak dapat mengajukan Un Warning.');
+  assert.equal(message.includes('\\n'), false);
 });
 
 test('custom registered division roles are resolved', () => {

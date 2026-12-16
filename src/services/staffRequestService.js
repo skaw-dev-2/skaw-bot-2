@@ -223,16 +223,7 @@ export function resolveWarningRoleFromIds(memberRoleIds = []) {
 }
 
 export function buildUnwarningUnavailableMessage() {
-  return [
-    '⛔ **Kamu belum memiliki Warning aktif di SKAW Group.**',
-    '',
-    'Pengajuan Un Warning hanya dapat dilakukan oleh anggota yang sedang memiliki salah satu role berikut:',
-    '• Warning (1/3) | SKAW',
-    '• Warning (2/3) | SKAW',
-    '• Warning (3/3) | SKAW',
-    '',
-    'Karena akun kamu tidak memiliki role Warning tersebut, pengajuan tidak dapat dilanjutkan.',
-  ].join('\n');
+  return '⛔ Kamu tidak sedang terkena Warning, sehingga tidak dapat mengajukan Un Warning.';
 }
 
 function formatRequestId(type) {

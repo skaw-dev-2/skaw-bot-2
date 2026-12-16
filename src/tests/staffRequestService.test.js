@@ -21,6 +21,8 @@ import {
   buildStaffRequestSetupPayload,
   canSubmitStaffRequest,
   resolveDivisionRoleFromIds,
+  resolveWarningRoleFromIds,
+  STAFF_REQUEST_WARNING_ROLE_IDS,
   STAFF_REQUEST_BASE_ROLE_ID,
 } from '../services/staffRequestService.js';
 
@@ -103,17 +105,37 @@ test('every employee with Company Staff role can submit; unrelated members canno
   assert.equal(canSubmitStaffRequest(['1555555555555555555'], ['1414623053471547474']), false);
 });
 
-test('Staff Request setup has independent Absence and Resignation channel selectors', () => {
-  const payload = buildStaffRequestSetupPayload({
+test('Staff Request setup configures all three request channels within Discord component limits', () => {
+  const settings = {
     absenceChannelId: '1414500416724406315',
     resignationChannelId: '1414500416724406316',
+    unwarningChannelId: '1414500416724406318',
     logChannelId: '1414500416724406317',
     managementRoleIds: ['1414623053471547474'],
-  });
-  const customIds = payload.components.flatMap(row => row.components).map(component => component.toJSON().custom_id);
-  assert.ok(customIds.includes('skaw_sr_setup_absence_channel'));
-  assert.ok(customIds.includes('skaw_sr_setup_resignation_channel'));
+  };
+  const payload = buildStaffRequestSetupPayload(settings, null, { channelTarget: 'unwarning' });
+  const components = payload.components.flatMap(row => row.components).map(component => component.toJSON());
+  const customIds = components.map(component => component.custom_id);
+  assert.equal(payload.components.length, 5);
+  assert.ok(customIds.includes('skaw_sr_setup_target'));
+  assert.ok(customIds.includes('skaw_sr_setup_channel|unwarning'));
   assert.ok(customIds.includes('skaw_sr_setup_logs_channel'));
+  assert.ok(customIds.includes('skaw_sr_setup_roles'));
+  assert.match(payload.embeds[0].data.description, /Un Warning Channel/);
+});
+
+test('Un Warning automatically resolves the highest active Warning stage on the member', () => {
+  assert.deepEqual(resolveWarningRoleFromIds([STAFF_REQUEST_WARNING_ROLE_IDS[0]]), {
+    id: '1429470453575061515',
+    name: 'Warning (1/3) | SKAW',
+    level: '1/3',
+  });
+  assert.deepEqual(resolveWarningRoleFromIds(STAFF_REQUEST_WARNING_ROLE_IDS), {
+    id: '1582353228131999764',
+    name: 'Warning (3/3) | SKAW',
+    level: '3/3',
+  });
+  assert.equal(resolveWarningRoleFromIds([STAFF_REQUEST_BASE_ROLE_ID]), null);
 });
 
 test('custom registered division roles are resolved', () => {
@@ -218,6 +240,32 @@ test('resignation embed includes optional note only when provided', () => {
   assert.doesNotMatch(withoutNote.description, /> \*\*Note :\*\*/);
 });
 
+test('Un Warning embed preserves the agreed field order and exact Warning role snapshot', () => {
+  const embed = buildStaffRequestEmbed({
+    requestId: 'SKAW-UNW-1234567890',
+    type: 'unwarning',
+    status: 'pending',
+    applicantId: '1414500416724406316',
+    applicantName: 'Castillo_DePablo',
+    divisionRoleId: '1466364388117315665',
+    warningRoleId: '1429470453575061515',
+    warningLevel: '1/3',
+    warningReason: 'Tidak menjalankan tanggung jawab sesuai ketentuan dan prosedur perusahaan.',
+    reason: 'Saya ingin mengajukan permohonan Un Warning karena telah mengevaluasi kesalahan sebelumnya.',
+    note: 'Saya berkomitmen untuk tidak mengulangi kesalahan yang sama.',
+    managementRoleIds: ['1414623053471547474'],
+  }).toJSON();
+  assert.match(embed.title, /UN WARNING REQUEST/);
+  assert.match(embed.description, /UN WARNING FORM/);
+  assert.match(embed.description, /Warning :\*\* <@&1429470453575061515>/);
+  assert.match(embed.description, /Warning Reason/);
+  assert.match(embed.description, /Request Reason/);
+  assert.match(embed.description, /Note/);
+  assert.match(embed.description, /Permission to/);
+  assert.ok(embed.description.indexOf('Warning :') < embed.description.indexOf('Warning Reason'));
+  assert.ok(embed.description.indexOf('Warning Reason') < embed.description.indexOf('Request Reason'));
+});
+
 test('employee-supplied markdown is escaped in the review embed', () => {
   const embed = buildStaffRequestEmbed({
     requestId: 'SKAW-ABS-ESCAPE',
@@ -264,6 +312,17 @@ test('resignation request controls contain a matching submit button', () => {
   }).map(row => row.toJSON());
   assert.equal(rows[1].components[0].label, 'Submit Resignation');
   assert.equal(rows[1].components[0].custom_id, 'skaw_sr_submit|SKAW-RES-1234567890');
+});
+
+test('Un Warning request controls reuse the existing approval and submit pattern', () => {
+  const rows = buildStaffRequestDecisionRows({
+    requestId: 'SKAW-UNW-1234567890',
+    type: 'unwarning',
+    status: 'pending',
+  }).map(row => row.toJSON());
+  assert.deepEqual(rows[0].components.map(component => component.label), ['Approve', 'Reject']);
+  assert.equal(rows[1].components[0].label, 'Submit Unwarning');
+  assert.equal(rows[1].components[0].custom_id, 'skaw_sr_submit|SKAW-UNW-1234567890');
 });
 
 test('approval decisions are atomic and update only pending requests', () => {
@@ -413,6 +472,35 @@ test('approved Resignation retains only Civilian and Retired SKAW roles', () => 
   ]);
 });
 
+test('Un Warning approval DM confirms the recorded Warning role was removed', () => {
+  const message = buildStaffRequestApplicantDm({
+    type: 'unwarning',
+    status: 'approved',
+    applicantName: 'Castillo_DePablo',
+    requestId: 'SKAW-UNW-1234567890',
+    warningRoleId: '1429470453575061515',
+    unwarningRoleRemoved: true,
+  });
+  assert.match(message, /Un Warning/);
+  assert.match(message, /disetujui oleh Management/);
+  assert.match(message, /Warning \(1\/3\) \| SKAW/);
+  assert.match(message, /berhasil dicabut/);
+  assert.match(message, /SKAW-UNW-1234567890/);
+});
+
+test('Un Warning approval DM is transparent when role removal is waiting for retry', () => {
+  const message = buildStaffRequestApplicantDm({
+    type: 'unwarning',
+    status: 'approved',
+    applicantName: 'Castillo_DePablo',
+    requestId: 'SKAW-UNW-1234567890',
+    warningRoleId: '1429470577286189176',
+    unwarningRoleRemoved: false,
+  });
+  assert.match(message, /belum berhasil diselesaikan/);
+  assert.match(message, /Management akan menindaklanjuti/);
+});
+
 test('Resignation approval DM thanks the employee and confirms the civilian transition', () => {
   const message = buildStaffRequestApplicantDm({
     type: 'resignation',
@@ -461,6 +549,19 @@ test('Resignation approval log records role transition and retained roles', () =
   assert.match(embed.description, /Membership Transition.*Completed/);
   assert.match(embed.description, /@Civilian \| SKAW and @Retired Employe \| SKAW/);
   assert.match(embed.description, /All other assignable roles/);
+});
+
+test('Un Warning form asks for Name, Role, Warning Reason, Request Reason, and optional Note', () => {
+  const unwarning = buildRequestModal('1414500416724406316', 'unwarning').toJSON();
+  const serialized = JSON.stringify(unwarning);
+  assert.equal(unwarning.components.length, 5);
+  assert.equal(unwarning.custom_id, 'skaw_sr_form|unwarning|1414500416724406316|-|-');
+  assert.match(serialized, /applicant_name/);
+  assert.match(serialized, /"custom_id":"role"/);
+  assert.match(serialized, /warning_reason/);
+  assert.match(serialized, /request_reason/);
+  assert.match(serialized, /note/);
+  assert.equal(unwarning.title, 'Un Warning Request');
 });
 
 test('resignation form asks for Name, Role, Reason and optional Note', () => {

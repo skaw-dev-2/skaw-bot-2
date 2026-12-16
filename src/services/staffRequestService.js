@@ -12,12 +12,23 @@ export const STAFF_REQUEST_BASE_ROLE_ID = BASE_EMPLOYEE_ROLE.id;
 export const STAFF_REQUEST_ABSENCE_ROLE_ID = '1414628665496699003';
 export const STAFF_REQUEST_CIVILIAN_ROLE_ID = '1415329997396119603';
 export const STAFF_REQUEST_RETIRED_ROLE_ID = '1429469335654633593';
+export const STAFF_REQUEST_WARNING_ROLE_IDS = Object.freeze([
+  '1429470453575061515',
+  '1429470577286189176',
+  '1582353228131999764',
+]);
+const STAFF_REQUEST_WARNING_ROLE_DETAILS = Object.freeze({
+  '1429470453575061515': { name: 'Warning (1/3) | SKAW', level: '1/3' },
+  '1429470577286189176': { name: 'Warning (2/3) | SKAW', level: '2/3' },
+  '1582353228131999764': { name: 'Warning (3/3) | SKAW', level: '3/3' },
+});
 export const DEFAULT_STAFF_REQUEST_MANAGEMENT_ROLE_IDS = Object.freeze(['1414623053471547474']);
 
 const SNOWFLAKE_RE = /^\d{17,20}$/;
 const REQUEST_TYPES = Object.freeze({
-  absence: { code: 'ABS', label: 'Absence', title: 'ABSENCE FORM', color: 0x2563eb },
-  resignation: { code: 'RES', label: 'Resignation', title: 'RESIGNATION FORM', color: 0x2563eb },
+  absence: { code: 'ABS', label: 'Absence', title: 'ABSENCE FORM', buttonLabel: 'Submit Absence', color: 0x2563eb },
+  resignation: { code: 'RES', label: 'Resignation', title: 'RESIGNATION FORM', buttonLabel: 'Submit Resignation', color: 0x2563eb },
+  unwarning: { code: 'UNW', label: 'Un Warning', title: 'UN WARNING FORM', buttonLabel: 'Submit Unwarning', color: 0x2563eb },
 });
 const REQUEST_STATUSES = new Set(['pending', 'approved', 'rejected', 'delivery_failed']);
 const ABSENCE_DATE_PAGE_SIZE = 25;
@@ -201,6 +212,15 @@ export function canSubmitStaffRequest(memberRoleIds = [], managementRoleIds = []
     || managementRoleIds.some(roleId => owned.has(String(roleId)));
 }
 
+export function resolveWarningRoleFromIds(memberRoleIds = []) {
+  const owned = new Set([...memberRoleIds].map(String));
+  const matches = STAFF_REQUEST_WARNING_ROLE_IDS
+    .filter(id => owned.has(id))
+    .map(id => ({ id, ...STAFF_REQUEST_WARNING_ROLE_DETAILS[id] }))
+    .sort((a, b) => Number(b.level.split('/')[0]) - Number(a.level.split('/')[0]));
+  return matches[0] || null;
+}
+
 function formatRequestId(type) {
   const template = REQUEST_TYPES[type];
   if (!template) throw new Error('Jenis pengajuan tidak dikenal.');
@@ -230,6 +250,12 @@ function mapStaffRequest(row) {
     reviewedBy: row.reviewed_by ? String(row.reviewed_by) : null,
     reviewedAt: row.reviewed_at || null,
     reviewReason: row.review_reason || null,
+    warningRoleId: row.warning_role_id ? String(row.warning_role_id) : null,
+    warningLevel: row.warning_level || null,
+    warningReason: row.warning_reason || '',
+    unwarningRoleRemovedAt: row.unwarning_role_removed_at || null,
+    unwarningRoleRemovalLastError: row.unwarning_role_removal_last_error || null,
+    unwarningRoleRemovalAttempts: Number(row.unwarning_role_removal_attempts || 0),
     resignationRoleResetAt: row.resignation_role_reset_at || null,
     resignationRoleResetLastError: row.resignation_role_reset_last_error || null,
     resignationRoleResetAttempts: Number(row.resignation_role_reset_attempts || 0),
@@ -399,7 +425,7 @@ export async function getStaffRequestSettings(client, guildId) {
     [String(guildId), JSON.stringify(DEFAULT_STAFF_REQUEST_MANAGEMENT_ROLE_IDS)],
   );
   const result = await pool.query(
-    'SELECT guild_id, request_channel_id, absence_channel_id, resignation_channel_id, log_channel_id, management_role_ids, updated_by, updated_at FROM skaw_staff_request_settings WHERE guild_id=$1 LIMIT 1',
+    'SELECT guild_id, request_channel_id, absence_channel_id, resignation_channel_id, unwarning_channel_id, log_channel_id, management_role_ids, updated_by, updated_at FROM skaw_staff_request_settings WHERE guild_id=$1 LIMIT 1',
     [String(guildId)],
   );
   const row = result.rows[0];
@@ -409,6 +435,7 @@ export async function getStaffRequestSettings(client, guildId) {
     guildId: String(guildId),
     absenceChannelId: row?.absence_channel_id ? String(row.absence_channel_id) : legacyChannelId,
     resignationChannelId: row?.resignation_channel_id ? String(row.resignation_channel_id) : legacyChannelId,
+    unwarningChannelId: row?.unwarning_channel_id ? String(row.unwarning_channel_id) : null,
     logChannelId: row?.log_channel_id ? String(row.log_channel_id) : null,
     managementRoleIds: roleIds.length ? roleIds : [...DEFAULT_STAFF_REQUEST_MANAGEMENT_ROLE_IDS],
     updatedBy: row?.updated_by ? String(row.updated_by) : null,
@@ -420,6 +447,7 @@ export async function setStaffRequestChannel(client, guildId, requestType, chann
   const columnByType = {
     absence: 'absence_channel_id',
     resignation: 'resignation_channel_id',
+    unwarning: 'unwarning_channel_id',
   };
   const column = columnByType[String(requestType)];
   if (!column) throw new Error('Jenis Staff Request untuk channel tidak valid.');
@@ -461,7 +489,14 @@ export async function setStaffRequestLogChannel(client, guildId, channelId, acto
   return getStaffRequestSettings(client, guildId);
 }
 
-export function buildStaffRequestSetupPayload(settings, notice = null) {
+export function buildStaffRequestSetupPayload(settings, notice = null, { channelTarget = 'absence' } = {}) {
+  const targets = {
+    absence: { label: 'Absence Channel', channelId: settings.absenceChannelId },
+    resignation: { label: 'Resignation Channel', channelId: settings.resignationChannelId },
+    unwarning: { label: 'Un Warning Channel', channelId: settings.unwarningChannelId },
+  };
+  const selectedTarget = Object.hasOwn(targets, channelTarget) ? channelTarget : 'absence';
+  const target = targets[selectedTarget];
   const embed = new EmbedBuilder()
     .setColor(0x1a9ef3)
     .setTitle('SKAW GROUP · STAFF REQUEST SETTINGS')
@@ -474,33 +509,39 @@ export function buildStaffRequestSetupPayload(settings, notice = null) {
       '**Resignation Channel**',
       settings.resignationChannelId ? '<#' + settings.resignationChannelId + '>' : 'Not configured',
       '',
+      '**Un Warning Channel**',
+      settings.unwarningChannelId ? '<#' + settings.unwarningChannelId + '>' : 'Not configured',
+      '',
       '**Activity Logs Channel**',
       settings.logChannelId ? '<#' + settings.logChannelId + '>' : 'Not configured',
       '',
       '**Management Approval Roles**',
       settings.managementRoleIds.length ? settings.managementRoleIds.map(id => '<@&' + id + '>').join(', ') : 'Not configured',
       '',
-      '-# Company Staff and configured Management roles can submit Absence and Resignation requests.',
+      '-# Select a request type, then choose the channel for that request.',
+      '-# Company Staff and configured Management roles can submit Absence, Resignation, and Un Warning requests.',
       '-# Only configured Management roles and server administrators can approve or reject.',
     ].join('\n'))
     .setFooter({ text: 'SKAW GROUP · PEOPLE OPERATIONS' });
   if (notice) embed.addFields({ name: 'Update', value: String(notice).slice(0, 900) });
 
-  const absenceChannelSelect = new ChannelSelectMenuBuilder()
-    .setCustomId('skaw_sr_setup_absence_channel')
-    .setPlaceholder('Select Absence request channel')
+  const targetSelect = new StringSelectMenuBuilder()
+    .setCustomId('skaw_sr_setup_target')
+    .setPlaceholder('Choose request channel to configure')
+    .setMinValues(1)
+    .setMaxValues(1)
+    .addOptions(
+      { label: 'Absence Channel', value: 'absence', default: selectedTarget === 'absence' },
+      { label: 'Resignation Channel', value: 'resignation', default: selectedTarget === 'resignation' },
+      { label: 'Un Warning Channel', value: 'unwarning', default: selectedTarget === 'unwarning' },
+    );
+  const requestChannelSelect = new ChannelSelectMenuBuilder()
+    .setCustomId('skaw_sr_setup_channel|' + selectedTarget)
+    .setPlaceholder('Select ' + target.label.toLowerCase())
     .setChannelTypes(ChannelType.GuildText)
     .setMinValues(1)
     .setMaxValues(1);
-  if (settings.absenceChannelId) absenceChannelSelect.setDefaultChannels(settings.absenceChannelId);
-
-  const resignationChannelSelect = new ChannelSelectMenuBuilder()
-    .setCustomId('skaw_sr_setup_resignation_channel')
-    .setPlaceholder('Select Resignation request channel')
-    .setChannelTypes(ChannelType.GuildText)
-    .setMinValues(1)
-    .setMaxValues(1);
-  if (settings.resignationChannelId) resignationChannelSelect.setDefaultChannels(settings.resignationChannelId);
+  if (target.channelId) requestChannelSelect.setDefaultChannels(target.channelId);
 
   const logChannelSelect = new ChannelSelectMenuBuilder()
     .setCustomId('skaw_sr_setup_logs_channel')
@@ -520,8 +561,8 @@ export function buildStaffRequestSetupPayload(settings, notice = null) {
   return {
     embeds: [embed],
     components: [
-      new ActionRowBuilder().addComponents(absenceChannelSelect),
-      new ActionRowBuilder().addComponents(resignationChannelSelect),
+      new ActionRowBuilder().addComponents(targetSelect),
+      new ActionRowBuilder().addComponents(requestChannelSelect),
       new ActionRowBuilder().addComponents(logChannelSelect),
       new ActionRowBuilder().addComponents(roleSelect),
       new ActionRowBuilder().addComponents(
@@ -538,6 +579,7 @@ export function buildStaffRequestSetupPayload(settings, notice = null) {
     allowedMentions: { parse: [] },
   };
 }
+
 
 function isServerAdministrator(interaction) {
   return Boolean(
@@ -571,9 +613,7 @@ export function buildStaffRequestEmbed(request) {
   if (!REQUEST_STATUSES.has(request.status || 'pending')) throw new Error('Status pengajuan tidak dikenal.');
 
   const cleanName = escapeMarkdown(cleanText(request.applicantName, 'Name', { maxLength: 100 }));
-  const applicantId = SNOWFLAKE_RE.test(String(request.applicantId || ''))
-    ? String(request.applicantId)
-    : null;
+  const applicantId = SNOWFLAKE_RE.test(String(request.applicantId || '')) ? String(request.applicantId) : null;
   const userMention = applicantId ? '<@' + applicantId + '>' : null;
   const cleanUsername = request.applicantUsername
     ? escapeMarkdown(cleanText(request.applicantUsername, 'Discord username', { maxLength: 100 }))
@@ -583,8 +623,7 @@ export function buildStaffRequestEmbed(request) {
     ? '<@&' + String(request.divisionRoleId) + '>'
     : escapeMarkdown(cleanText(request.divisionName || 'Not recorded', 'Role', { maxLength: 100 }));
   const reviewerPermission = (request.managementRoleIds || DEFAULT_STAFF_REQUEST_MANAGEMENT_ROLE_IDS)
-    .map(id => '<@&' + String(id) + '>')
-    .join(', ');
+    .map(id => '<@&' + String(id) + '>').join(', ');
 
   const lines = [
     '__**' + template.title + '**__',
@@ -595,17 +634,29 @@ export function buildStaffRequestEmbed(request) {
   if (request.type === 'absence') {
     lines.push(
       '> **Date :** ' + escapeMarkdown(cleanText(request.dateRange, 'Date', { maxLength: 100 })),
-      ...(request.dateStart && request.dateEnd
-        ? ['> **Duration :** ' + escapeMarkdown(formatAbsenceDuration(request.dateStart, request.dateEnd))]
-        : []),
+      ...(request.dateStart && request.dateEnd ? ['> **Duration :** ' + escapeMarkdown(formatAbsenceDuration(request.dateStart, request.dateEnd))] : []),
       '> **Reason :** ' + cleanReason,
     );
+  } else if (request.type === 'unwarning') {
+    const warningRoleId = String(request.warningRoleId || '');
+    if (!STAFF_REQUEST_WARNING_ROLE_IDS.includes(warningRoleId)) throw new Error('Snapshot role Warning pada pengajuan tidak valid.');
+    const warningReason = escapeMarkdown(cleanText(request.warningReason, 'Warning Reason', { maxLength: 900 }));
+    lines.push(
+      '> **Warning :** <@&' + warningRoleId + '>',
+      '',
+      '> **Warning Reason :** ' + warningReason,
+      '',
+      '> **Request Reason :** ' + cleanReason,
+    );
+    const note = escapeMarkdown(cleanText(request.note, 'Note', { required: false, maxLength: 700 }));
+    if (note) lines.push('', '> **Note :** ' + note);
   } else {
     lines.push('> **Reason :** ' + cleanReason);
     const note = escapeMarkdown(cleanText(request.note, 'Note', { required: false, maxLength: 700 }));
     if (note) lines.push('> **Note :** ' + note);
   }
   lines.push(
+    '',
     '> **Permission to :** ' + reviewerPermission,
     '',
     'Signed,',
@@ -618,20 +669,23 @@ export function buildStaffRequestEmbed(request) {
     rejected: '❌ Rejected',
     delivery_failed: '⚠️ Delivery Failed',
   }[request.status || 'pending'];
-
   const embed = new EmbedBuilder()
     .setColor(request.status === 'approved' ? 0x16a34a : request.status === 'rejected' ? 0xdc2626 : template.color)
     .setTitle('SKAW GROUP · ' + template.label.toUpperCase() + ' REQUEST')
     .setDescription(lines.join('\n'))
-    .addFields(
-      { name: 'Approval Status', value: statusLabel, inline: true },
-    )
+    .addFields({ name: 'Approval Status', value: statusLabel, inline: true })
     .setFooter({ text: 'SKAW GROUP · PEOPLE OPERATIONS' })
     .setTimestamp(request.createdAt ? new Date(request.createdAt) : new Date());
 
-  if (request.reviewedBy) {
-    embed.addFields({ name: 'Reviewed By', value: '<@' + String(request.reviewedBy) + '>', inline: true });
+  if (request.type === 'unwarning' && request.status === 'approved') {
+    const removed = request.unwarningRoleRemoved === true || Boolean(request.unwarningRoleRemovedAt);
+    embed.addFields({
+      name: 'Warning Role',
+      value: removed ? '✅ Successfully removed' : '⏳ Removal pending automatic retry',
+      inline: false,
+    });
   }
+  if (request.reviewedBy) embed.addFields({ name: 'Reviewed By', value: '<@' + String(request.reviewedBy) + '>', inline: true });
   if (request.reviewReason) {
     embed.addFields({
       name: request.status === 'rejected' ? 'Rejection Note' : 'Review Note',
@@ -641,6 +695,7 @@ export function buildStaffRequestEmbed(request) {
   }
   return embed;
 }
+
 
 export function buildStaffRequestLogEmbed(request, event = 'submitted') {
   const template = REQUEST_TYPES[request.type];
@@ -652,6 +707,7 @@ export function buildStaffRequestLogEmbed(request, event = 'submitted') {
     delivery_failed: 'REQUEST DELIVERY FAILED',
     absence_ending_tomorrow: 'ABSENCE ENDING TOMORROW',
     resignation_roles_reset: 'ROLE TRANSITION COMPLETED',
+    unwarning_role_removed: 'WARNING ROLE REMOVAL COMPLETED',
   };
   const eventColors = {
     submitted: 0x2563eb,
@@ -660,6 +716,7 @@ export function buildStaffRequestLogEmbed(request, event = 'submitted') {
     delivery_failed: 0xd97706,
     absence_ending_tomorrow: 0xd97706,
     resignation_roles_reset: 0x16a34a,
+    unwarning_role_removed: 0x16a34a,
   };
   const name = escapeMarkdown(cleanText(request.applicantName, 'Name', { maxLength: 100 }));
   const applicantId = SNOWFLAKE_RE.test(String(request.applicantId || ''))
@@ -672,14 +729,29 @@ export function buildStaffRequestLogEmbed(request, event = 'submitted') {
     '**Name:** ' + name + (userMention ? ' (' + userMention + ')' : ''),
     '**Role:** ' + role,
     '**Request ID:** `' + String(request.requestId || 'N/A') + '`',
-    '**Reason:** ' + escapeMarkdown(cleanText(request.reason || 'Not recorded', 'Reason', { maxLength: 900 })),
+    (request.type === 'unwarning' ? '**Request Reason:** ' : '**Reason:** ')
+      + escapeMarkdown(cleanText(request.reason || 'Not recorded', 'Reason', { maxLength: 900 })),
   ];
+  if (request.type === 'unwarning') {
+    const warningRoleId = String(request.warningRoleId || '');
+    lines.splice(3, 0, '**Warning:** ' + (STAFF_REQUEST_WARNING_ROLE_IDS.includes(warningRoleId) ? '<@&' + warningRoleId + '>' : 'Not recorded'));
+    lines.push('**Warning Reason:** ' + escapeMarkdown(cleanText(request.warningReason || 'Not recorded', 'Warning Reason', { maxLength: 900 })));
+  }
   if (request.type === 'absence' && request.dateRange) {
     lines.splice(3, 0, '**Date:** ' + escapeMarkdown(cleanText(request.dateRange, 'Date', { maxLength: 100 })));
     if (request.dateStart && request.dateEnd) lines.splice(4, 0, '**Duration:** ' + escapeMarkdown(formatAbsenceDuration(request.dateStart, request.dateEnd)));
   }
   if (event === 'absence_ending_tomorrow') {
     lines.unshift('**Management Reminder:** Masa Absence pegawai ini akan berakhir besok. Mohon pantau masa pengembalian aktivitas pegawai.');
+  }
+  if (request.type === 'unwarning' && event === 'approved') {
+    const removed = request.unwarningRoleRemoved === true || Boolean(request.unwarningRoleRemovedAt);
+    lines.push('**Warning Role Removal:** ' + (removed
+      ? '✅ Completed — the recorded Warning role was removed from the employee.'
+      : '⏳ Approved — automatic Warning role removal is awaiting completion.'));
+    if (!removed && request.unwarningRoleRemovalLastError) {
+      lines.push('**Processing Note:** ' + escapeMarkdown(cleanText(request.unwarningRoleRemovalLastError, 'Role removal note', { maxLength: 500 })));
+    }
   }
   if (request.type === 'resignation' && event === 'approved') {
     const completed = request.resignationRolesUpdated === true || Boolean(request.resignationRoleResetAt);
@@ -696,6 +768,10 @@ export function buildStaffRequestLogEmbed(request, event = 'submitted') {
     } else if (request.resignationRoleResetLastError) {
       lines.push('**Processing Note:** ' + escapeMarkdown(cleanText(request.resignationRoleResetLastError, 'Role transition note', { maxLength: 500 })));
     }
+  }
+  if (event === 'unwarning_role_removed') {
+    lines.unshift('**Management Update:** The Warning role recorded on the approved Un Warning request has now been removed successfully.');
+    lines.push('**Warning Role Removal:** ✅ Completed');
   }
   if (event === 'resignation_roles_reset') {
     lines.unshift('**Management Update:** The resignation role transition has now been completed successfully.');
@@ -869,6 +945,54 @@ async function claimApprovedResignationRoleTransition(pool, requestRowId) {
   );
 }
 
+async function claimApprovedUnwarningRoleRemoval(pool, requestRowId) {
+  return pool.query(
+    `UPDATE skaw_staff_requests
+        SET unwarning_role_removal_claimed_at=CURRENT_TIMESTAMP,
+            unwarning_role_removal_attempts=COALESCE(unwarning_role_removal_attempts, 0) + 1,
+            updated_at=CURRENT_TIMESTAMP
+      WHERE id=$1
+        AND request_type='unwarning'
+        AND status='approved'
+        AND unwarning_role_removed_at IS NULL
+        AND (unwarning_role_removal_claimed_at IS NULL
+             OR unwarning_role_removal_claimed_at < CURRENT_TIMESTAMP - INTERVAL '30 minutes')
+      RETURNING *`,
+    [String(requestRowId)],
+  );
+}
+
+async function applyApprovedUnwarningRoleRemoval(guild, request) {
+  if (!guild) throw new Error('Server pengajuan tidak tersedia.');
+  const roleId = String(request.warningRoleId || '');
+  if (!STAFF_REQUEST_WARNING_ROLE_IDS.includes(roleId)) {
+    throw new Error('Role Warning yang tersimpan pada pengajuan tidak valid. Hubungi administrator.');
+  }
+  const role = guild.roles.cache.get(roleId) || await guild.roles.fetch(roleId).catch(() => null);
+  if (!role) throw new Error('Role Warning yang tercatat pada pengajuan tidak ditemukan di server.');
+  if (role.managed) throw new Error('Role Warning dikelola integrasi lain dan tidak dapat dicabut secara manual.');
+
+  const botMember = guild.members.me || await guild.members.fetchMe().catch(() => null);
+  if (!botMember?.permissions?.has(PermissionFlagsBits.ManageRoles)) throw new Error('Bot tidak memiliki permission Manage Roles.');
+  const highestBotRole = botMember.roles?.highest;
+  if (!highestBotRole || typeof highestBotRole.comparePositionTo !== 'function' || highestBotRole.comparePositionTo(role) <= 0) {
+    throw new Error('Posisi role tertinggi bot harus berada di atas role Warning yang akan dicabut.');
+  }
+  const member = guild.members.cache.get(String(request.applicantId))
+    || await guild.members.fetch(String(request.applicantId)).catch(() => null);
+  if (!member?.roles?.cache) throw new Error('Pemohon tidak ditemukan sebagai anggota server.');
+  if (String(member.id) === String(guild.ownerId || '')) throw new Error('Role anggota Guild Owner tidak dapat diubah oleh bot.');
+
+  if (member.roles.cache.has(roleId)) {
+    await member.roles.remove(role, 'Staff Request ' + request.requestId + ' approved: Un Warning');
+  }
+  const refreshed = await guild.members.fetch(String(request.applicantId)).catch(() => null);
+  if (!refreshed?.roles?.cache || refreshed.roles.cache.has(roleId)) {
+    throw new Error('Discord belum mengonfirmasi bahwa role Warning berhasil dicabut.');
+  }
+  return true;
+}
+
 export function buildStaffRequestDecisionRows(request) {
   const template = REQUEST_TYPES[request.type];
   if (!template) throw new Error('Jenis pengajuan tidak dikenal.');
@@ -901,7 +1025,7 @@ export function buildStaffRequestDecisionRows(request) {
   const submitRow = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId('skaw_sr_submit|' + request.requestId)
-      .setLabel(template.label === 'Absence' ? 'Submit Absence' : 'Submit Resignation')
+      .setLabel(template.buttonLabel)
       .setEmoji('📝')
       .setStyle(ButtonStyle.Primary),
   );
@@ -935,30 +1059,61 @@ export function buildRequestModal(userId, type, { dateStart = null, dateEnd = nu
     .setPlaceholder('Pilih role/jabatan SKAW kamu')
     .setMinValues(1)
     .setMaxValues(1);
-  const reasonInput = new TextInputBuilder()
-    .setCustomId('reason')
-    .setPlaceholder(type === 'absence' ? 'Jelaskan alasan absence kamu.' : 'Jelaskan alasan pengunduran diri kamu.')
-    .setStyle(TextInputStyle.Paragraph)
-    .setRequired(true)
-    .setMaxLength(900);
   const labels = [
     new LabelBuilder().setLabel('Name').setDescription('Masukkan nama secara manual.').setTextInputComponent(nameInput),
     new LabelBuilder().setLabel('Role').setDescription('Pilih role SKAW sesuai level dan hierarki akses kamu. Pilihan akan divalidasi saat dikirim.').setRoleSelectMenuComponent(roleSelect),
-    new LabelBuilder().setLabel(type === 'absence' ? 'Reason' : 'Resignation Reason').setTextInputComponent(reasonInput),
   ];
-  if (type === 'resignation') {
-    labels.push(new LabelBuilder().setLabel('Note / Pesan Tambahan (optional)').setTextInputComponent(
-      new TextInputBuilder()
-        .setCustomId('note')
-        .setPlaceholder('Ucapan terima kasih atau pesan untuk Management.')
-        .setStyle(TextInputStyle.Paragraph)
-        .setRequired(false)
-        .setMaxLength(700),
-    ));
+
+  if (type === 'unwarning') {
+    labels.push(
+      new LabelBuilder().setLabel('Warning Reason').setDescription('Jelaskan alasan atau pelanggaran yang menyebabkan kamu menerima Warning.').setTextInputComponent(
+        new TextInputBuilder()
+          .setCustomId('warning_reason')
+          .setPlaceholder('Jelaskan alasan kamu mendapatkan Warning sebelumnya.')
+          .setStyle(TextInputStyle.Paragraph)
+          .setRequired(true)
+          .setMaxLength(900),
+      ),
+      new LabelBuilder().setLabel('Request Reason').setDescription('Jelaskan mengapa kamu mengajukan permohonan Un Warning.').setTextInputComponent(
+        new TextInputBuilder()
+          .setCustomId('request_reason')
+          .setPlaceholder('Jelaskan alasan kamu ingin mengajukan Un Warning.')
+          .setStyle(TextInputStyle.Paragraph)
+          .setRequired(true)
+          .setMaxLength(900),
+      ),
+      new LabelBuilder().setLabel('Note / Pesan Tambahan (optional)').setTextInputComponent(
+        new TextInputBuilder()
+          .setCustomId('note')
+          .setPlaceholder('Tuliskan komitmen atau keterangan tambahan untuk Management.')
+          .setStyle(TextInputStyle.Paragraph)
+          .setRequired(false)
+          .setMaxLength(700),
+      ),
+    );
+  } else {
+    const reasonInput = new TextInputBuilder()
+      .setCustomId('reason')
+      .setPlaceholder(type === 'absence' ? 'Jelaskan alasan absence kamu.' : 'Jelaskan alasan pengunduran diri kamu.')
+      .setStyle(TextInputStyle.Paragraph)
+      .setRequired(true)
+      .setMaxLength(900);
+    labels.push(new LabelBuilder().setLabel(type === 'absence' ? 'Reason' : 'Resignation Reason').setTextInputComponent(reasonInput));
+    if (type === 'resignation') {
+      labels.push(new LabelBuilder().setLabel('Note / Pesan Tambahan (optional)').setTextInputComponent(
+        new TextInputBuilder()
+          .setCustomId('note')
+          .setPlaceholder('Ucapan terima kasih atau pesan untuk Management.')
+          .setStyle(TextInputStyle.Paragraph)
+          .setRequired(false)
+          .setMaxLength(700),
+      ));
+    }
   }
   modal.addLabelComponents(...labels);
   return modal;
 }
+
 
 export async function openStaffRequestModal(interaction, client, type, dateStart = null, dateEnd = null) {
   const settings = await getStaffRequestSettings(client, interaction.guildId);
@@ -966,6 +1121,9 @@ export async function openStaffRequestModal(interaction, client, type, dateStart
     ? interaction.member
     : await interaction.guild.members.fetch(interaction.user.id).catch(() => null);
   if (!member?.roles?.cache) throw new Error('Data hierarki akun tidak dapat dimuat. Coba kembali.');
+  if (type === 'unwarning' && !resolveWarningRoleFromIds(member.roles.cache.keys())) {
+    throw new Error('Kamu belum memiliki role Warning (1/3), Warning (2/3), atau Warning (3/3) sehingga belum dapat mengajukan Un Warning.');
+  }
   await getStaffRequestRoleContext(client, interaction.guild, member, settings.managementRoleIds);
   return interaction.showModal(buildRequestModal(interaction.user.id, type, { dateStart, dateEnd }));
 }
@@ -994,7 +1152,9 @@ async function submitStaffRequest(client, guild, interaction, type, input) {
   }
   const roleContext = await getStaffRequestRoleContext(client, guild, member, settings.managementRoleIds);
   const selectedRole = resolveSelectedStaffRequestRole(input.roleSelection, roleContext, member, guild);
-  const channelId = type === 'absence' ? settings.absenceChannelId : settings.resignationChannelId;
+  const channelId = type === 'absence'
+    ? settings.absenceChannelId
+    : type === 'unwarning' ? settings.unwarningChannelId : settings.resignationChannelId;
   if (!channelId) {
     throw new Error(
       'Channel ' + REQUEST_TYPES[type].label + ' belum dikonfigurasi. Hubungi Management untuk mengatur channel Staff Request.',
@@ -1020,15 +1180,27 @@ async function submitStaffRequest(client, guild, interaction, type, input) {
   const dateStart = type === 'absence' ? cleanText(input.dateStart, 'Start date', { maxLength: 10 }) : null;
   const dateEnd = type === 'absence' ? cleanText(input.dateEnd, 'End date', { maxLength: 10 }) : null;
   if (type === 'absence') buildAbsenceDateRange(dateStart, dateEnd);
-  const note = type === 'resignation' ? cleanText(input.note, 'Note', { required: false, maxLength: 700 }) : '';
+  const note = ['resignation', 'unwarning'].includes(type)
+    ? cleanText(input.note, 'Note', { required: false, maxLength: 700 })
+    : '';
+  const warningSnapshot = type === 'unwarning'
+    ? resolveWarningRoleFromIds(member.roles.cache.keys())
+    : null;
+  if (type === 'unwarning' && !warningSnapshot) {
+    throw new Error('Role Warning tidak lagi ditemukan pada akun kamu. Pengajuan Un Warning tidak dapat dikirim.');
+  }
+  const warningReason = type === 'unwarning'
+    ? cleanText(input.warningReason, 'Warning Reason', { maxLength: 900 })
+    : null;
 
-  if (type === 'resignation') {
+  if (['resignation', 'unwarning'].includes(type)) {
     const pending = await pool.query(
-      "SELECT request_id FROM skaw_staff_requests WHERE guild_id=$1 AND applicant_id=$2 AND request_type='resignation' AND status='pending' LIMIT 1",
-      [String(guild.id), String(interaction.user.id)],
+      "SELECT request_id FROM skaw_staff_requests WHERE guild_id=$1 AND applicant_id=$2 AND request_type=$3 AND status='pending' LIMIT 1",
+      [String(guild.id), String(interaction.user.id), type],
     );
     if (pending.rows[0]) {
-      throw new Error('Kamu masih memiliki pengajuan resign yang menunggu keputusan Management: ' + pending.rows[0].request_id + '.');
+      const label = type === 'unwarning' ? 'Un Warning' : 'Resignation';
+      throw new Error('Kamu masih memiliki pengajuan ' + label + ' yang menunggu keputusan Management: ' + pending.rows[0].request_id + '.');
     }
   }
 
@@ -1038,13 +1210,16 @@ async function submitStaffRequest(client, guild, interaction, type, input) {
   let inserted;
   try {
     inserted = await pool.query(
-      "INSERT INTO skaw_staff_requests (request_id, guild_id, request_type, applicant_id, applicant_name, applicant_username, division_role_id, division_name, date_range, date_start, date_end, reason, note, status, channel_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'pending',$14) RETURNING *",
+      "INSERT INTO skaw_staff_requests (request_id, guild_id, request_type, applicant_id, applicant_name, applicant_username, division_role_id, division_name, date_range, date_start, date_end, reason, note, warning_role_id, warning_level, warning_reason, status, channel_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,'pending',$17) RETURNING *",
       [requestId, String(guild.id), type, String(interaction.user.id), applicantName, applicantUsername,
-        selectedRole.id, selectedRole.name, dateRange, dateStart, dateEnd, reason, note, String(channel.id)],
+        selectedRole.id, selectedRole.name, dateRange, dateStart, dateEnd, reason, note,
+        warningSnapshot?.id || null, warningSnapshot?.level || null, warningReason, String(channel.id)],
     );
   } catch (error) {
-    if (type === 'resignation' && error?.code === '23505') {
-      throw new Error('Kamu masih memiliki pengajuan resign yang menunggu keputusan Management.');
+    if (['resignation', 'unwarning'].includes(type) && error?.code === '23505') {
+      throw new Error(type === 'unwarning'
+        ? 'Kamu masih memiliki pengajuan Un Warning yang menunggu keputusan Management.'
+        : 'Kamu masih memiliki pengajuan resign yang menunggu keputusan Management.');
     }
     throw error;
   }
@@ -1096,6 +1271,27 @@ async function updateRequestMessage(client, guild, request) {
 }
 
 export function buildStaffRequestApplicantDm(request) {
+  if (request.type === 'unwarning' && request.status === 'approved') {
+    const name = escapeMarkdown(cleanText(request.applicantName || 'SKAW Member', 'Name', { maxLength: 100 }));
+    const removed = request.unwarningRoleRemoved === true || Boolean(request.unwarningRoleRemovedAt);
+    const roleName = STAFF_REQUEST_WARNING_ROLE_DETAILS[String(request.warningRoleId || '')]?.name || 'Warning role';
+    const lines = [
+      'Halo **' + name + '**,',
+      '',
+      request.unwarningRoleRemovalFollowup
+        ? 'Pembaruan dari **SKAW Group People Operations**: pencabutan role Warning pada pengajuan Un Warning kamu sekarang sudah berhasil diselesaikan.'
+        : 'Pengajuan **Un Warning** kamu di **SKAW Group** telah resmi **disetujui oleh Management**.',
+      '',
+      removed
+        ? 'Role **' + roleName + '** telah berhasil dicabut dari akun Discord kamu. Status Warning pada pengajuan ini sudah diselesaikan.'
+        : 'Persetujuan sudah tercatat, tetapi pencabutan role **' + roleName + '** belum berhasil diselesaikan secara otomatis. Management akan menindaklanjuti proses tersebut. Kamu tidak perlu mengirim ulang form Un Warning.',
+      '',
+      '**Request ID:** ' + String(request.requestId || 'N/A'),
+    ];
+    if (request.reviewReason) lines.push('**Catatan Management:** ' + escapeMarkdown(request.reviewReason));
+    return lines.join('\n');
+  }
+
   if (request.type === 'resignation' && request.status === 'approved') {
     const name = escapeMarkdown(cleanText(request.applicantName || 'SKAW Member', 'Name', { maxLength: 100 }));
     const completed = request.resignationRolesUpdated === true || Boolean(request.resignationRoleResetAt);
@@ -1178,6 +1374,8 @@ async function finalizeDecision(client, interaction, requestId, status, reason =
   let absenceRoleAssigned = null;
   let resignationRolesUpdated = null;
   let resignationRoleResetLastError = null;
+  let unwarningRoleRemoved = null;
+  let unwarningRoleRemovalLastError = null;
   if (status === 'approved' && request.type === 'resignation') {
     const claim = await claimApprovedResignationRoleTransition(pool, request.id);
     if (!claim.rows?.[0]) {
@@ -1221,6 +1419,52 @@ async function finalizeDecision(client, interaction, requestId, status, reason =
       }
     }
   }
+  if (status === 'approved' && request.type === 'unwarning') {
+    const claim = await claimApprovedUnwarningRoleRemoval(pool, request.id);
+    if (claim.rows?.[0]) {
+      try {
+        await applyApprovedUnwarningRoleRemoval(interaction.guild, request);
+        await pool.query(
+          `UPDATE skaw_staff_requests
+              SET unwarning_role_removed_at=COALESCE(unwarning_role_removed_at, CURRENT_TIMESTAMP),
+                  unwarning_role_removal_claimed_at=NULL,
+                  unwarning_role_removal_last_error=NULL,
+                  updated_at=CURRENT_TIMESTAMP
+            WHERE id=$1 AND status='approved'`,
+          [String(request.id)],
+        );
+        unwarningRoleRemoved = true;
+      } catch (error) {
+        unwarningRoleRemoved = false;
+        unwarningRoleRemovalLastError = String(error?.message || error).slice(0, 1000);
+        await pool.query(
+          `UPDATE skaw_staff_requests
+              SET unwarning_role_removal_claimed_at=NULL,
+                  unwarning_role_removal_last_error=$2,
+                  updated_at=CURRENT_TIMESTAMP
+            WHERE id=$1 AND unwarning_role_removed_at IS NULL`,
+          [String(request.id), unwarningRoleRemovalLastError],
+        ).catch(() => {});
+        logger.error('Un Warning approved but Warning role removal failed', {
+          guildId: request.guildId,
+          requestId,
+          applicantId: request.applicantId,
+          warningRoleId: request.warningRoleId,
+          error,
+        });
+      }
+    } else {
+      const current = await pool.query(
+        'SELECT unwarning_role_removed_at, unwarning_role_removal_last_error FROM skaw_staff_requests WHERE id=$1 LIMIT 1',
+        [String(request.id)],
+      );
+      unwarningRoleRemoved = Boolean(current.rows?.[0]?.unwarning_role_removed_at);
+      if (!unwarningRoleRemoved) {
+        unwarningRoleRemovalLastError = current.rows?.[0]?.unwarning_role_removal_last_error
+          || 'Warning role removal is already processing or awaiting the next automatic retry.';
+      }
+    }
+  }
   if (status === 'approved' && request.type === 'absence') {
     try {
       await assignApprovedAbsenceRole(client, interaction.guild, request);
@@ -1246,6 +1490,8 @@ async function finalizeDecision(client, interaction, requestId, status, reason =
     ...(absenceRoleAssigned === null ? {} : { absenceRoleAssigned }),
     ...(resignationRolesUpdated === null ? {} : { resignationRolesUpdated }),
     ...(resignationRoleResetLastError === null ? {} : { resignationRoleResetLastError }),
+    ...(unwarningRoleRemoved === null ? {} : { unwarningRoleRemoved }),
+    ...(unwarningRoleRemovalLastError === null ? {} : { unwarningRoleRemovalLastError }),
   };
   await updateRequestMessage(client, interaction.guild, updated).catch(error => {
     logger.error('Staff Request decision saved but message update failed', { requestId, status, error });
@@ -1271,6 +1517,7 @@ export async function checkStaffAbsenceLifecycle(client, now = new Date()) {
     managementLogsSent: 0,
     rolesRemoved: 0,
     resignationRoleResets: 0,
+    unwarningRoleRemovals: 0,
     failed: 0,
   };
 
@@ -1324,6 +1571,63 @@ export async function checkStaffAbsenceLifecycle(client, now = new Date()) {
         requestId: request.requestId,
         guildId: request.guildId,
         applicantId: request.applicantId,
+        error: error.message,
+      });
+    }
+  }
+
+  // Retry Warning-role removal for approved Un Warning requests if Discord was unavailable
+  // or the bot's role hierarchy prevented the first attempt.
+  const pendingUnwarningRemovals = await pool.query(
+    `SELECT * FROM skaw_staff_requests
+      WHERE request_type='unwarning'
+        AND status='approved'
+        AND unwarning_role_removed_at IS NULL
+        AND (unwarning_role_removal_claimed_at IS NULL
+             OR unwarning_role_removal_claimed_at < CURRENT_TIMESTAMP - INTERVAL '30 minutes')
+      ORDER BY reviewed_at ASC
+      LIMIT 100`,
+  );
+
+  for (const candidate of pendingUnwarningRemovals.rows || []) {
+    const claim = await claimApprovedUnwarningRoleRemoval(pool, candidate.id);
+    if (!claim.rows?.[0]) continue;
+    const request = mapStaffRequest(claim.rows[0]);
+    try {
+      const guild = await fetchStaffRequestGuild(client, request.guildId);
+      await applyApprovedUnwarningRoleRemoval(guild, request);
+      await pool.query(
+        `UPDATE skaw_staff_requests
+            SET unwarning_role_removed_at=COALESCE(unwarning_role_removed_at, CURRENT_TIMESTAMP),
+                unwarning_role_removal_claimed_at=NULL,
+                unwarning_role_removal_last_error=NULL,
+                updated_at=CURRENT_TIMESTAMP
+          WHERE id=$1 AND status='approved'`,
+        [String(request.id)],
+      );
+      const updated = { ...request, unwarningRoleRemoved: true };
+      const settings = await getStaffRequestSettings(client, request.guildId);
+      await updateRequestMessage(client, guild, updated).catch(error => {
+        logger.warn('Un Warning role was removed but request message could not be refreshed', { requestId: request.requestId, error: error.message });
+      });
+      await sendStaffRequestLog(guild, settings, updated, 'unwarning_role_removed');
+      await notifyApplicant(guild, { ...updated, unwarningRoleRemovalFollowup: true });
+      summary.unwarningRoleRemovals += 1;
+    } catch (error) {
+      summary.failed += 1;
+      await pool.query(
+        `UPDATE skaw_staff_requests
+            SET unwarning_role_removal_claimed_at=NULL,
+                unwarning_role_removal_last_error=$2,
+                updated_at=CURRENT_TIMESTAMP
+          WHERE id=$1 AND unwarning_role_removed_at IS NULL`,
+        [String(request.id), String(error?.message || error).slice(0, 1000)],
+      ).catch(() => {});
+      logger.warn('Could not remove Warning role for approved Un Warning request', {
+        requestId: request.requestId,
+        guildId: request.guildId,
+        applicantId: request.applicantId,
+        warningRoleId: request.warningRoleId,
         error: error.message,
       });
     }
@@ -1661,7 +1965,7 @@ export async function checkStaffAbsenceLifecycle(client, now = new Date()) {
   }
 
   if (summary.roleAssignments || summary.remindersSent || summary.managementLogsSent
-      || summary.rolesRemoved || summary.resignationRoleResets || summary.failed) {
+      || summary.rolesRemoved || summary.resignationRoleResets || summary.unwarningRoleRemovals || summary.failed) {
     logger.info('Staff Request lifecycle check completed', summary);
   }
   return summary;
@@ -1710,8 +2014,9 @@ async function handleRequestForm(interaction, client) {
       dateEnd: type === 'absence' ? dateEnd : null,
       applicantName: interaction.fields.getTextInputValue('applicant_name'),
       roleSelection: interaction.fields.getSelectedRoles('role')?.first()?.id,
-      reason: interaction.fields.getTextInputValue('reason'),
-      note: type === 'resignation' ? interaction.fields.getTextInputValue('note') : '',
+      reason: interaction.fields.getTextInputValue(type === 'unwarning' ? 'request_reason' : 'reason'),
+      warningReason: type === 'unwarning' ? interaction.fields.getTextInputValue('warning_reason') : '',
+      note: ['resignation', 'unwarning'].includes(type) ? interaction.fields.getTextInputValue('note') : '',
     };
     const request = await submitStaffRequest(client, interaction.guild, interaction, type, input);
     return interaction.editReply({
@@ -1729,35 +2034,50 @@ async function handleSetupComponent(interaction, client) {
     return interaction.reply({ content: 'Akses ditolak. Permission Manage Server diperlukan.', flags: MessageFlags.Ephemeral });
   }
   const id = String(interaction.customId || '');
+
+  if (interaction.isStringSelectMenu?.() && id === 'skaw_sr_setup_target') {
+    const target = String(interaction.values?.[0] || '');
+    if (!['absence', 'resignation', 'unwarning'].includes(target)) {
+      return interaction.reply({ content: 'Request channel target tidak valid.', flags: MessageFlags.Ephemeral });
+    }
+    await interaction.deferUpdate();
+    const settings = await getStaffRequestSettings(client, interaction.guildId);
+    return interaction.editReply({
+      ...buildStaffRequestSetupPayload(settings, 'Channel target dipilih: ' + target + '.', { channelTarget: target }),
+      allowedMentions: { parse: [] },
+    });
+  }
+
   if (interaction.isChannelSelectMenu?.() && (
-    id === 'skaw_sr_setup_absence_channel'
+    id.startsWith('skaw_sr_setup_channel|')
+    || id === 'skaw_sr_setup_absence_channel'
     || id === 'skaw_sr_setup_resignation_channel'
     || id === 'skaw_sr_setup_logs_channel'
     || id === 'skaw_sr_setup_channel'
   )) {
     await interaction.deferUpdate();
     let settings;
-    if (id === 'skaw_sr_setup_channel') {
+    let channelTarget = 'absence';
+    let notice;
+    if (id === 'skaw_sr_setup_logs_channel') {
+      settings = await setStaffRequestLogChannel(client, interaction.guildId, interaction.values[0], interaction.user.id);
+      notice = 'Staff Request activity logs channel berhasil diperbarui.';
+    } else if (id === 'skaw_sr_setup_channel') {
       settings = await setStaffRequestChannel(client, interaction.guildId, 'absence', interaction.values[0], interaction.user.id);
       settings = await setStaffRequestChannel(client, interaction.guildId, 'resignation', interaction.values[0], interaction.user.id);
-    } else if (id === 'skaw_sr_setup_logs_channel') {
-      settings = await setStaffRequestLogChannel(client, interaction.guildId, interaction.values[0], interaction.user.id);
+      notice = 'Legacy request channel berhasil diterapkan ke Absence dan Resignation.';
     } else {
-      const requestType = id === 'skaw_sr_setup_absence_channel' ? 'absence' : 'resignation';
-      settings = await setStaffRequestChannel(client, interaction.guildId, requestType, interaction.values[0], interaction.user.id);
+      const [, selectedTarget] = id.split('|');
+      channelTarget = selectedTarget || (id === 'skaw_sr_setup_absence_channel' ? 'absence' : 'resignation');
+      settings = await setStaffRequestChannel(client, interaction.guildId, channelTarget, interaction.values[0], interaction.user.id);
+      notice = (channelTarget === 'unwarning' ? 'Un Warning' : channelTarget.charAt(0).toUpperCase() + channelTarget.slice(1)) + ' channel berhasil diperbarui.';
     }
     return interaction.editReply({
-      ...buildStaffRequestSetupPayload(
-        settings,
-        id === 'skaw_sr_setup_channel'
-          ? 'Legacy request channel berhasil diterapkan ke Absence dan Resignation.'
-          : id === 'skaw_sr_setup_logs_channel'
-            ? 'Staff Request activity logs channel berhasil diperbarui.'
-            : (id === 'skaw_sr_setup_absence_channel' ? 'Absence channel' : 'Resignation channel') + ' berhasil diperbarui.',
-      ),
+      ...buildStaffRequestSetupPayload(settings, notice, { channelTarget }),
       allowedMentions: { parse: [] },
     });
   }
+
   if (interaction.isRoleSelectMenu?.() && id === 'skaw_sr_setup_roles') {
     await interaction.deferUpdate();
     const settings = await setStaffRequestManagementRoles(client, interaction.guildId, interaction.values, interaction.user.id);
@@ -1786,6 +2106,7 @@ async function handleSetupComponent(interaction, client) {
   }
   return null;
 }
+
 
 async function handleSubmitButton(interaction, client) {
   const [, requestId] = String(interaction.customId || '').split('|');
@@ -1913,7 +2234,8 @@ export async function handleStaffRequestInteraction(interaction, client) {
         || (interaction.isButton?.() && id.startsWith('skaw_sr_date_page|'))) {
       return handleAbsenceDatePickerInteraction(interaction, client);
     }
-    if ((interaction.isChannelSelectMenu?.() || interaction.isRoleSelectMenu?.() || interaction.isButton?.())
+    if ((interaction.isChannelSelectMenu?.() || interaction.isRoleSelectMenu?.() || interaction.isButton?.()
+      || interaction.isStringSelectMenu?.())
         && id.startsWith('skaw_sr_setup_')) {
       return handleSetupComponent(interaction, client);
     }

@@ -10,7 +10,7 @@ import {
 export default {
   data: new SlashCommandBuilder()
     .setName('staffrequest')
-    .setDescription('Submit employee absence or resignation requests to SKAW Management.')
+    .setDescription('Submit employee absence, resignation, or Un Warning requests to SKAW Management.')
     .addSubcommand(subcommand => subcommand
       .setName('absence')
       .setDescription('Submit an absence request for Management approval.'))
@@ -18,8 +18,11 @@ export default {
       .setName('resign')
       .setDescription('Submit a resignation request for Management approval.'))
     .addSubcommand(subcommand => subcommand
+      .setName('unwarning')
+      .setDescription('Submit an Un Warning request for Management approval.'))
+    .addSubcommand(subcommand => subcommand
       .setName('setup')
-      .setDescription('Configure separate Absence and Resignation channels and Management approvers.')),
+      .setDescription('Configure Absence, Resignation, Un Warning channels and Management approvers.')),
 
   async execute(interaction, _guildConfig, client) {
     try {
@@ -54,6 +57,9 @@ export default {
       }
       if (subcommand === 'resign') {
         return openStaffRequestModal(interaction, client, 'resignation');
+      }
+      if (subcommand === 'unwarning') {
+        return openStaffRequestModal(interaction, client, 'unwarning');
       }
 
       return interaction.reply({

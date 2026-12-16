@@ -232,7 +232,7 @@ export function buildUnwarningUnavailableMessage() {
     '• Warning (3/3) | SKAW',
     '',
     'Karena akun kamu tidak memiliki role Warning tersebut, pengajuan tidak dapat dilanjutkan.',
-  ].join('\\n');
+  ].join('\n');
 }
 
 function formatRequestId(type) {

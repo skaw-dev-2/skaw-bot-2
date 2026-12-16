@@ -146,6 +146,8 @@ test('members without a Warning role receive a clear Un Warning explanation', ()
   assert.ok(message.includes('Warning (2/3) | SKAW'));
   assert.ok(message.includes('Warning (3/3) | SKAW'));
   assert.ok(message.includes('pengajuan tidak dapat dilanjutkan'));
+  assert.ok(message.includes('\n'), 'Message must contain real line breaks.');
+  assert.equal(message.includes('\\n'), false, 'Message must not contain literal backslash-n text.');
 });
 
 test('custom registered division roles are resolved', () => {

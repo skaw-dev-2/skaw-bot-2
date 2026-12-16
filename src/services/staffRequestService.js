@@ -222,6 +222,19 @@ export function resolveWarningRoleFromIds(memberRoleIds = []) {
   return matches[0] || null;
 }
 
+export function buildUnwarningUnavailableMessage() {
+  return [
+    '⛔ **Kamu belum memiliki Warning aktif di SKAW Group.**',
+    '',
+    'Pengajuan Un Warning hanya dapat dilakukan oleh anggota yang sedang memiliki salah satu role berikut:',
+    '• Warning (1/3) | SKAW',
+    '• Warning (2/3) | SKAW',
+    '• Warning (3/3) | SKAW',
+    '',
+    'Karena akun kamu tidak memiliki role Warning tersebut, pengajuan tidak dapat dilanjutkan.',
+  ].join('\\n');
+}
+
 function formatRequestId(type) {
   const template = REQUEST_TYPES[type];
   if (!template) throw new Error('Jenis pengajuan tidak dikenal.');
@@ -1133,12 +1146,31 @@ export function buildRequestModal(userId, type, { dateStart = null, dateEnd = nu
 
 export async function openStaffRequestModal(interaction, client, type, dateStart = null, dateEnd = null) {
   const settings = await getStaffRequestSettings(client, interaction.guildId);
-  const member = interaction.member?.roles?.cache
-    ? interaction.member
-    : await interaction.guild.members.fetch(interaction.user.id).catch(() => null);
-  if (!member?.roles?.cache) throw new Error('Data hierarki akun tidak dapat dimuat. Coba kembali.');
+  // Refresh role membership for Un Warning: the Submit button can be clicked
+  // from an old request message after the member's Warning role has changed.
+  const member = type === 'unwarning'
+    ? await interaction.guild.members.fetch({ user: interaction.user.id, force: true }).catch(() => null)
+    : (interaction.member?.roles?.cache
+      ? interaction.member
+      : await interaction.guild.members.fetch(interaction.user.id).catch(() => null));
+
+  if (!member?.roles?.cache) {
+    if (type === 'unwarning') {
+      return interaction.reply({
+        content: '⚠️ Status Warning akun kamu belum dapat diverifikasi. Silakan coba kembali beberapa saat lagi atau hubungi Management SKAW.',
+        flags: MessageFlags.Ephemeral,
+        allowedMentions: { parse: [] },
+      });
+    }
+    throw new Error('Data hierarki akun tidak dapat dimuat. Coba kembali.');
+  }
+
   if (type === 'unwarning' && !resolveWarningRoleFromIds(member.roles.cache.keys())) {
-    throw new Error('Kamu belum memiliki role Warning (1/3), Warning (2/3), atau Warning (3/3) sehingga belum dapat mengajukan Un Warning.');
+    return interaction.reply({
+      content: buildUnwarningUnavailableMessage(),
+      flags: MessageFlags.Ephemeral,
+      allowedMentions: { parse: [] },
+    });
   }
   await getStaffRequestRoleContext(client, interaction.guild, member, settings.managementRoleIds);
   return interaction.showModal(buildRequestModal(interaction.user.id, type, { dateStart, dateEnd }));

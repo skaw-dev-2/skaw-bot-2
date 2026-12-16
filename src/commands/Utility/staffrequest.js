@@ -6,6 +6,7 @@ import {
   getStaffRequestSettings,
   openStaffRequestSetup,
   resolveWarningRoleFromIds,
+  buildUnwarningUnavailableMessage,
 } from '../../services/staffRequestService.js';
 
 export default {
@@ -39,9 +40,11 @@ export default {
         return openStaffRequestSetup(interaction, client);
       }
 
-      const member = interaction.member?.roles?.cache
-        ? interaction.member
-        : await interaction.guild.members.fetch(interaction.user.id).catch(() => null);
+      const member = subcommand === 'unwarning'
+        ? await interaction.guild.members.fetch({ user: interaction.user.id, force: true }).catch(() => null)
+        : (interaction.member?.roles?.cache
+          ? interaction.member
+          : await interaction.guild.members.fetch(interaction.user.id).catch(() => null));
       const settings = await getStaffRequestSettings(client, interaction.guildId);
       if (!member?.roles?.cache || !canSubmitStaffRequest([...member.roles.cache.keys()], settings.managementRoleIds)) {
         return interaction.reply({
@@ -62,12 +65,7 @@ export default {
       if (subcommand === 'unwarning') {
         if (!resolveWarningRoleFromIds(member.roles.cache.keys())) {
           return interaction.reply({
-            content: [
-              '⛔ **Kamu belum memiliki Warning aktif di SKAW Group.**',
-              '',
-              'Pengajuan Un Warning hanya dapat dilakukan oleh anggota yang sedang memiliki salah satu role Warning (1/3), Warning (2/3), atau Warning (3/3) | SKAW.',
-              'Karena akun kamu tidak memiliki role Warning tersebut, pengajuan tidak dapat dilanjutkan.',
-            ].join('\n'),
+            content: buildUnwarningUnavailableMessage(),
             flags: MessageFlags.Ephemeral,
             allowedMentions: { parse: [] },
           });

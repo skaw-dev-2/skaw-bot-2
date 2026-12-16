@@ -22,6 +22,7 @@ import {
   canSubmitStaffRequest,
   resolveDivisionRoleFromIds,
   resolveWarningRoleFromIds,
+  buildUnwarningUnavailableMessage,
   STAFF_REQUEST_WARNING_ROLE_IDS,
   STAFF_REQUEST_BASE_ROLE_ID,
 } from '../services/staffRequestService.js';
@@ -136,6 +137,15 @@ test('Un Warning automatically resolves the highest active Warning stage on the 
     level: '3/3',
   });
   assert.equal(resolveWarningRoleFromIds([STAFF_REQUEST_BASE_ROLE_ID]), null);
+});
+
+test('members without a Warning role receive a clear Un Warning explanation', () => {
+  const message = buildUnwarningUnavailableMessage();
+  assert.match(message, /belum memiliki Warning aktif di SKAW Group/i);
+  assert.match(message, /Warning \\(1\\/3\\) \\| SKAW/);
+  assert.match(message, /Warning \\(2\\/3\\) \\| SKAW/);
+  assert.match(message, /Warning \\(3\\/3\\) \\| SKAW/);
+  assert.match(message, /pengajuan tidak dapat dilanjutkan/i);
 });
 
 test('custom registered division roles are resolved', () => {

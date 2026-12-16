@@ -5,6 +5,7 @@ import {
   canSubmitStaffRequest,
   getStaffRequestSettings,
   openStaffRequestSetup,
+  resolveWarningRoleFromIds,
 } from '../../services/staffRequestService.js';
 
 export default {
@@ -59,6 +60,18 @@ export default {
         return openStaffRequestModal(interaction, client, 'resignation');
       }
       if (subcommand === 'unwarning') {
+        if (!resolveWarningRoleFromIds(member.roles.cache.keys())) {
+          return interaction.reply({
+            content: [
+              '⛔ **Kamu belum memiliki Warning aktif di SKAW Group.**',
+              '',
+              'Pengajuan Un Warning hanya dapat dilakukan oleh anggota yang sedang memiliki salah satu role Warning (1/3), Warning (2/3), atau Warning (3/3) | SKAW.',
+              'Karena akun kamu tidak memiliki role Warning tersebut, pengajuan tidak dapat dilanjutkan.',
+            ].join('\n'),
+            flags: MessageFlags.Ephemeral,
+            allowedMentions: { parse: [] },
+          });
+        }
         return openStaffRequestModal(interaction, client, 'unwarning');
       }
 

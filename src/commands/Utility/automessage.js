@@ -17,7 +17,7 @@ import {
 } from 'discord.js';
 import { errorEmbed } from '../../utils/embeds.js';
 import { logger } from '../../utils/logger.js';
-import { TitanBotError, ErrorTypes } from '../../utils/errorHandler.js';
+import { SkawGroupError, ErrorTypes } from '../../utils/errorHandler.js';
 import { InteractionHelper } from '../../utils/interactionHelper.js';
 import { ensureAutoMessageInteractionHandlers } from '../../services/autoMessageInteractionHandlers.js';
 import {
@@ -82,7 +82,7 @@ const INTERVAL_OPTIONS = [
 
 function requireManageGuild(interaction) {
     if (!interaction.inGuild()) {
-        throw new TitanBotError(
+        throw new SkawGroupError(
             'Auto Message command used outside guild',
             ErrorTypes.VALIDATION,
             'This command can only be used in a server.',
@@ -91,7 +91,7 @@ function requireManageGuild(interaction) {
     }
 
     if (!interaction.member.permissions.has(PermissionFlagsBits.ManageGuild)) {
-        throw new TitanBotError(
+        throw new SkawGroupError(
             'User lacks ManageGuild permission',
             ErrorTypes.PERMISSION,
             "You need the 'Manage Server' permission to manage auto messages.",
@@ -680,7 +680,7 @@ const automessageCommand = {
             // wired the startup scheduler. The service guard prevents duplicates.
             startAutoMessageScheduler(interaction.client);
 
-            // Register the modal/button/select handlers directly into TitanBot's
+            // Register the modal/button/select handlers directly into SKAW GROUP's
             // native interaction collections before opening the modal. This means
             // the existing interactionCreate dispatcher will route subsequent
             // submissions without requiring a custom app.js handler.
@@ -690,7 +690,7 @@ const automessageCommand = {
             await interaction.showModal(showCreateModal());
         } catch (error) {
             logger.error('Auto Message modal error:', error);
-            const description = error instanceof TitanBotError
+            const description = error instanceof SkawGroupError
                 ? error.publicMessage || error.message
                 : error.message || 'An error occurred while opening the auto message form.';
 
@@ -812,7 +812,7 @@ const automessageCommand = {
             throw new Error('Unknown Auto Message modal.');
         } catch (error) {
             logger.error('Auto Message modal submit error:', error);
-            const description = error instanceof TitanBotError
+            const description = error instanceof SkawGroupError
                 ? error.publicMessage || error.message
                 : error.message || 'An error occurred while processing the Auto Message form.';
 
@@ -933,7 +933,7 @@ const automessageCommand = {
         } catch (error) {
             logger.error('Auto Message component error:', error);
 
-            const description = error instanceof TitanBotError
+            const description = error instanceof SkawGroupError
                 ? error.publicMessage || error.message
                 : error.message || 'An error occurred while managing the Auto Message setup.';
 

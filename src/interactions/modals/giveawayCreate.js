@@ -5,7 +5,7 @@ import {
 } from 'discord.js';
 import { successEmbed } from '../../utils/embeds.js';
 import { logger } from '../../utils/logger.js';
-import { TitanBotError, ErrorTypes } from '../../utils/errorHandler.js';
+import { SkawGroupError, ErrorTypes } from '../../utils/errorHandler.js';
 import { saveGiveaway } from '../../utils/giveaways.js';
 import {
     parseDuration,
@@ -27,7 +27,7 @@ export default {
 
     async execute(interaction, client) {
         if (!interaction.inGuild()) {
-            throw new TitanBotError(
+            throw new SkawGroupError(
                 'Giveaway modal submitted outside guild',
                 ErrorTypes.VALIDATION,
                 'This form can only be submitted inside a server.',
@@ -37,7 +37,7 @@ export default {
 
         const memberPermissions = interaction.memberPermissions || interaction.member?.permissions;
         if (!memberPermissions?.has?.(PermissionFlagsBits.ManageGuild)) {
-            throw new TitanBotError(
+            throw new SkawGroupError(
                 'User lacks ManageGuild permission during giveaway creation',
                 ErrorTypes.PERMISSION,
                 "You need the 'Manage Server' permission to create a giveaway.",
@@ -55,7 +55,7 @@ export default {
         const targetChannel = selectedChannels?.first();
 
         if (!targetChannel || !targetChannel.isTextBased() || targetChannel.guildId !== interaction.guildId) {
-            throw new TitanBotError(
+            throw new SkawGroupError(
                 'Invalid giveaway destination channel',
                 ErrorTypes.VALIDATION,
                 'Please select a valid text or announcement channel from this server.',
@@ -75,7 +75,7 @@ export default {
         );
 
         if (missingPermissions.length > 0) {
-            throw new TitanBotError(
+            throw new SkawGroupError(
                 'Bot lacks permissions in giveaway destination channel',
                 ErrorTypes.PERMISSION,
                 'I need View Channel, Send Messages, and Embed Links permissions in the selected channel.',
@@ -91,7 +91,7 @@ export default {
         const winnerCountInput = getModalText(interaction, 'giveaway_winners').trim();
 
         if (!/^\d+$/.test(winnerCountInput)) {
-            throw new TitanBotError(
+            throw new SkawGroupError(
                 'Invalid giveaway winner count input',
                 ErrorTypes.VALIDATION,
                 'Number of winners must be a whole number.',

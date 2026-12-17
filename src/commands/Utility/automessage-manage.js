@@ -1,7 +1,7 @@
 import { SlashCommandBuilder, PermissionFlagsBits, PermissionsBitField, MessageFlags } from 'discord.js';
 import { successEmbed, errorEmbed } from '../../utils/embeds.js';
 import { logger } from '../../utils/logger.js';
-import { TitanBotError, ErrorTypes } from '../../utils/errorHandler.js';
+import { SkawGroupError, ErrorTypes } from '../../utils/errorHandler.js';
 import { InteractionHelper } from '../../utils/interactionHelper.js';
 import {
     formatDateTime,
@@ -16,7 +16,7 @@ const MAX_LIST_ITEMS = 15;
 
 function requireManageGuild(interaction) {
     if (!interaction.inGuild()) {
-        throw new TitanBotError(
+        throw new SkawGroupError(
             'Auto Message management used outside guild',
             ErrorTypes.VALIDATION,
             'This command can only be used in a server.',
@@ -25,7 +25,7 @@ function requireManageGuild(interaction) {
     }
 
     if (!interaction.member.permissions.has(PermissionFlagsBits.ManageGuild)) {
-        throw new TitanBotError(
+        throw new SkawGroupError(
             'User lacks ManageGuild permission',
             ErrorTypes.PERMISSION,
             "You need the 'Manage Server' permission to manage auto messages.",
@@ -205,7 +205,7 @@ export default {
         } catch (error) {
             logger.error('Auto Message management error:', error);
 
-            const description = error instanceof TitanBotError
+            const description = error instanceof SkawGroupError
                 ? error.publicMessage || error.message
                 : error.message || 'An error occurred while managing auto messages.';
 

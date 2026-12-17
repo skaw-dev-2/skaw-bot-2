@@ -1,6 +1,6 @@
 // SKAW GROUP Auto Message interaction router.
 //
-// TitanBot's generic interaction loader is startup-based. The Auto Message
+// SKAW GROUP's generic interaction loader is startup-based. The Auto Message
 // flow is created dynamically from /automessage, so we register ONE direct
 // interactionCreate listener per Client and route only our v10/v12 custom IDs.
 // This avoids relying on mutating client.buttons/client.selectMenus/client.modals

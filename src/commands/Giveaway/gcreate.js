@@ -8,7 +8,7 @@ import {
     ChannelSelectMenuBuilder,
     ChannelType,
 } from 'discord.js';
-import { TitanBotError, ErrorTypes } from '../../utils/errorHandler.js';
+import { SkawGroupError, ErrorTypes } from '../../utils/errorHandler.js';
 import { botConfig } from '../../config/bot.js';
 
 const GIVEAWAY_MIN_WINNERS = botConfig.giveaways?.minimumWinners ?? 1;
@@ -29,7 +29,7 @@ export default {
 
     async execute(interaction) {
         if (!interaction.inGuild()) {
-            throw new TitanBotError(
+            throw new SkawGroupError(
                 'Giveaway command used outside guild',
                 ErrorTypes.VALIDATION,
                 'This command can only be used in a server.',
@@ -39,7 +39,7 @@ export default {
 
         const permissions = interaction.memberPermissions || interaction.member?.permissions;
         if (!permissions?.has?.(PermissionFlagsBits.ManageGuild)) {
-            throw new TitanBotError(
+            throw new SkawGroupError(
                 'User lacks ManageGuild permission',
                 ErrorTypes.PERMISSION,
                 "You need the 'Manage Server' permission to start a giveaway.",

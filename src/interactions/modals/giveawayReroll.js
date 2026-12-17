@@ -2,7 +2,7 @@ import { MessageFlags, PermissionFlagsBits } from 'discord.js';
 import { successEmbed } from '../../utils/embeds.js';
 import { logger } from '../../utils/logger.js';
 import {
-    TitanBotError,
+    SkawGroupError,
     ErrorTypes,
     handleInteractionError,
 } from '../../utils/errorHandler.js';
@@ -24,7 +24,7 @@ export default {
     async execute(interaction, client, args = []) {
         try {
             if (!interaction.inGuild()) {
-                throw new TitanBotError(
+                throw new SkawGroupError(
                     'Giveaway reroll modal submitted outside guild',
                     ErrorTypes.VALIDATION,
                     'This form can only be submitted inside a server.',
@@ -34,7 +34,7 @@ export default {
 
             const memberPermissions = interaction.memberPermissions || interaction.member?.permissions;
             if (!memberPermissions?.has?.(PermissionFlagsBits.ManageGuild)) {
-                throw new TitanBotError(
+                throw new SkawGroupError(
                     'User lacks ManageGuild permission during giveaway reroll',
                     ErrorTypes.PERMISSION,
                     "You need the 'Manage Server' permission to reroll a giveaway.",
@@ -44,7 +44,7 @@ export default {
 
             const messageId = args[0];
             if (!messageId || !/^\d+$/.test(messageId)) {
-                throw new TitanBotError(
+                throw new SkawGroupError(
                     'Invalid giveaway message ID for reroll modal',
                     ErrorTypes.VALIDATION,
                     'This giveaway reference is invalid. Please click the Reroll button again.',
@@ -66,7 +66,7 @@ export default {
                 const giveaway = guildGiveaways.find(g => g.messageId === messageId);
 
                 if (!giveaway) {
-                    throw new TitanBotError(
+                    throw new SkawGroupError(
                         'Giveaway not found in database',
                         ErrorTypes.VALIDATION,
                         'This giveaway is no longer available.',
@@ -75,7 +75,7 @@ export default {
                 }
 
                 if (!giveaway.ended && !giveaway.isEnded) {
-                    throw new TitanBotError(
+                    throw new SkawGroupError(
                         'Giveaway still active',
                         ErrorTypes.VALIDATION,
                         'This giveaway has not ended yet. Please end it first.',
@@ -87,7 +87,7 @@ export default {
                     ? giveaway.participants
                     : [];
                 if (participants.length === 0) {
-                    throw new TitanBotError(
+                    throw new SkawGroupError(
                         'No participants to reroll',
                         ErrorTypes.VALIDATION,
                         'There are no entries to reroll from.',

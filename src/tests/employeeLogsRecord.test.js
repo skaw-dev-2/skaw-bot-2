@@ -187,8 +187,8 @@ test('Un Warning Employee Log uses the existing Warning channel as its default d
         position: '1414629366574354512',
         warningRoleId: '1429470577286189176',
         warningLevel: '2/3',
-        reason: 'Approved by Management.',
-        notes: 'Request ID: SKAW-UNW-TEST',
+        reason: 'Dikarenakan tidak sengaja.',
+        notes: 'Request ID: SKAW-UNW-TEST Original Warning Reason: internal detail Applicant Note: private note',
         automatic: true,
         recordedBy: '12345678901234567',
     });
@@ -197,7 +197,11 @@ test('Un Warning Employee Log uses the existing Warning channel as its default d
     assert.match(description, /EMPLOYEE UN WARNING/);
     assert.match(description, /Warning Role Removed.*<@&1429470577286189176>/);
     assert.match(description, /Warning Level.*2\/3/);
-    assert.match(description, /SKAW-UNW-TEST/);
+    assert.match(description, /Request Reason.*Dikarenakan tidak sengaja/);
+    assert.doesNotMatch(description, /ADDITIONAL NOTES/);
+    assert.doesNotMatch(description, /SKAW-UNW-TEST/);
+    assert.doesNotMatch(description, /Original Warning Reason/);
+    assert.doesNotMatch(description, /Applicant Note/);
     const saved = await getEmployeeLogRecord(client, guild.id, result.recordId);
     assert.equal(saved.type, 'unwarning');
 });

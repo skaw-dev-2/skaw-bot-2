@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
     MECHANIC_DUTY,
     getMechanicDutyState,
+    getMechanicDutyNoReportElapsed,
     mapMechanicDutyThread,
     normalizeMechanicIcName,
     parseMechanicDutyReport,
@@ -112,6 +113,26 @@ test('a normal message, incomplete template or different IC name is not a valid 
     assert.equal(parseMechanicDutyReport(incomplete, 'Jimi_Oscar').reason, 'incomplete-fields');
     const wrongName = '** FORMAT SS SUBMIT REPORT DUTY **\n> Nama: Jimi Alex\n> Tgl Submit: 15/12/2026\n> Jam Submit: 14:30';
     assert.equal(parseMechanicDutyReport(wrongName, 'Jimi_Oscar').reason, 'name-mismatch');
+});
+
+test('dashboard No report duration follows the last valid report even when monitoringSince was reset', () => {
+    const now = Date.UTC(2026, 11, 17, 2, 33); // 17 Dec 2026, 09:33 WIB
+    const lastValidReportAt = Date.UTC(2026, 11, 15, 12, 37); // 15 Dec 2026, 19:37 WIB
+    const monitoringSince = now - ((20 * 60 + 42) * 60 * 1000);
+
+    assert.equal(
+        getMechanicDutyNoReportElapsed({ lastValidReportAt, monitoringSince }, now),
+        (37 * 60 + 56) * 60 * 1000,
+    );
+});
+
+test('dashboard No report duration falls back to monitoring start when no valid report exists', () => {
+    const now = Date.UTC(2026, 11, 17, 2, 33);
+    const monitoringSince = now - (4 * 60 + 15) * 60 * 1000;
+    assert.equal(
+        getMechanicDutyNoReportElapsed({ lastValidReportAt: null, monitoringSince }, now),
+        (4 * 60 + 15) * 60 * 1000,
+    );
 });
 
 test('the feature is disabled by default and the management mapping is stored by Discord user ID', async () => {

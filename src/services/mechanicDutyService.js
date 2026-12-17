@@ -238,6 +238,15 @@ function formatElapsed(milliseconds) {
     return minutes + ' menit';
 }
 
+export function getMechanicDutyNoReportElapsed(mechanic, now = Date.now()) {
+    const lastValidReportAt = Number(mechanic?.lastValidReportAt);
+    const monitoringSince = Number(mechanic?.monitoringSince) || Number(mechanic?.mappedAt) || Number(now);
+    const baseline = Number.isFinite(lastValidReportAt) && lastValidReportAt > 0
+        ? lastValidReportAt
+        : monitoringSince;
+    return Math.max(0, Number(now) - baseline);
+}
+
 function workshopFromTitle(title) {
     const match = String(title || '').match(/\bWS\s*[-#]?\s*([A-Za-z0-9_-]+)/i);
     return match ? 'WS ' + match[1] : 'Not specified';
@@ -478,8 +487,9 @@ function dashboardEmbed(state, guild) {
     const lines = records.map(record => {
         const member = guild.members.cache.get(record.userId) || null;
         const warning = getWarningLevelFromMember(member);
-        const baseline = Number(record.monitoringSince) || Number(record.mappedAt) || now;
-        const elapsed = now - baseline;
+        // Display elapsed time from the last valid report. The internal
+        // monitoringSince baseline may reset after Absence/Warning changes.
+        const elapsed = getMechanicDutyNoReportElapsed(record, now);
         return [
             '**' + safeName(record.icName) + '** · ' + safeName(record.workshop, 40) + ' — <@' + record.userId + '>',
             'Status: **' + safeName(currentStatus(member, record, now), 90) + '** · Warning: **' + (warning ? warning + '/3' : 'Bersih') + '**',

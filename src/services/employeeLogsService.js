@@ -343,7 +343,6 @@ export function buildEmployeeLogEmbed(type, data = {}, bannerUrl = null) {
     if (!template) throw new Error('Jenis log tidak valid.');
     const now = data.recordedAt ? new Date(data.recordedAt) : new Date();
     if (Number.isNaN(now.getTime())) throw new Error('Waktu pencatatan tidak valid.');
-    const recordId = cleanText(data.recordId || createEmployeeLogRecordId(now), 'Record ID', { maxLength: 64 });
     const separator = '━━━━━━━━━━━━━━━━━━━━━━━━━━━━';
     const lines = [
         `## ${template.title}`,
@@ -370,7 +369,7 @@ export function buildEmployeeLogEmbed(type, data = {}, bannerUrl = null) {
         data.automatic
             ? `-# ${template.actorLabel} ${SNOWFLAKE_RE.test(String(data.recordedBy || '')) ? actorMention(data) : 'SKAW Bot'}`
             : `-# ${template.actorLabel} ${actorMention(data)}`,
-        `-# Record ID: ${recordId}`,
+        `-# Published: ${formatTimestampWIB(now)}`,
         `-# Published: ${formatTimestampWIB(now)}`,
         '-# SKAW GROUP · PEOPLE OPERATIONS',
     );

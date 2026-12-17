@@ -68,6 +68,25 @@ test('publishing saves a durable record and attaches the Edit button', async () 
 });
 
 
+test('public Employee Log hides Record ID while durable record and Management controls retain it', async () => {
+    const { client, message, guild } = createMockRuntime();
+    const result = await sendEmployeeLog(client, guild, 'warning', {
+        userId: '12345678901234567',
+        displayName: 'Kevin Monterrey',
+        position: '1414629366574354512',
+        warn: '1/3',
+        reason: 'Test warning.',
+        recordedBy: '12345678901234567',
+    });
+    const description = message.payload.embeds[0]?.data?.description ?? message.payload.embeds[0]?.description;
+    assert.doesNotMatch(description, /Record ID:/);
+    const saved = await getEmployeeLogRecord(client, guild.id, result.recordId);
+    assert.equal(saved.recordId, result.recordId);
+    assert.ok(message.payload.components[0].components.some(component =>
+        (component.data?.custom_id ?? component.customId) === 'skaw_el_audit_record:' + result.recordId
+    ));
+});
+
 test('publishing resolves the server display name rather than the Discord username when not supplied', async () => {
     const { client, message, guild } = createMockRuntime();
     await sendEmployeeLog(client, guild, 'sign_in', {
@@ -96,7 +115,8 @@ test('editing Reason and Additional Notes updates the same message and keeps Rec
     assert.match(description, /\*\*Reason:\*\* New employee assignment\./);
     assert.match(description, /\*\*ADDITIONAL NOTES\*\*/);
     assert.match(description, /Documents verified\./);
-    assert.match(description, new RegExp(`Record ID: ${result.recordId}`));
+    assert.doesNotMatch(description, /Record ID:/);
+    assert.equal((await getEmployeeLogRecord(client, guild.id, result.recordId)).recordId, result.recordId);
     assert.equal(message.payload.components[0].components[0]?.data?.label ?? message.payload.components[0].components[0]?.label, 'Edit');
     const saved = await getEmployeeLogRecord(client, guild.id, result.recordId);
     assert.equal(saved.data.reason, 'New employee assignment.');
@@ -137,7 +157,8 @@ test('editing Sign-Out category and details preserves the original Record ID and
     assert.ok(description.includes('**Reason:** Personal Resignation'));
     assert.ok(description.includes('**Reason Details:** Accepted an opportunity outside the company.'));
     assert.ok(description.includes('Exit conversation completed.'));
-    assert.ok(description.includes(`Record ID: ${result.recordId}`));
+    assert.ok(!description.includes('Record ID:'));
+    assert.equal((await getEmployeeLogRecord(client, guild.id, result.recordId)).recordId, result.recordId);
 
     const saved = await getEmployeeLogRecord(client, guild.id, result.recordId);
     assert.equal(saved.recordId, result.recordId);

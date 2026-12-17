@@ -174,7 +174,7 @@ test('all eleven activity templates render with the approved heading and divider
         assert.ok(description.includes('Kevin Monterrey (**<@12345678901234567>**)'), `${type} uses server display name plus real mention`);
         assert.ok(description.includes('━━━━━━━━━━━━━━━━━━━━━━━━━━━━'), `${type} divider`);
         assert.ok(description.includes('**SKAW Management.**'), `${type} signature`);
-        assert.ok(description.includes('-# Record ID: SKAW-EL-20261026-TEST123456'), `${type} record id`);
+        assert.doesNotMatch(description, /Record ID:/, `${type} public log hides internal record id`);
         assert.ok(description.includes('-# Published:'), `${type} timestamp`);
         assert.doesNotMatch(description, /[😀-🙏]/u, `${type} should not contain emoji in the body`);
     }
@@ -210,7 +210,7 @@ test('Un Warning Employee Logs stop at Request Reason and never render Additiona
     assert.doesNotMatch(description, /Staff Request ID/);
     assert.doesNotMatch(description, /Original Warning Reason/);
     assert.doesNotMatch(description, /Applicant Note/);
-    assert.match(description, /Record ID: SKAW-EL-UNW-TEST/);
+    assert.doesNotMatch(description, /Record ID:/);
 });
 
 test('published record button label and pencil icon are correct', () => {

@@ -69,7 +69,10 @@ test('publishing saves a durable record and attaches the Edit button', async () 
 
 
 test('public Employee Log hides Record ID while durable record and Management controls retain it', async () => {
-    const { client, message, guild } = createMockRuntime();
+    const { client, message, guild, store, channel } = createMockRuntime();
+    const config = store.get('guild:' + guild.id + ':employee_logs');
+    config.channels.warning = channel.id;
+    store.set('guild:' + guild.id + ':employee_logs', config);
     const result = await sendEmployeeLog(client, guild, 'warning', {
         userId: '12345678901234567',
         displayName: 'Kevin Monterrey',

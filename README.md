@@ -1,6 +1,6 @@
-# TitanBot
+# SKAW GROUP
 
-Modular Discord bot for SKAW Group.
+Official Discord bot for SKAW GROUP.
 
 ## Requirements
 

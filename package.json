@@ -1,7 +1,7 @@
 {
-  "name": "titanbot",
+  "name": "skaw-group",
   "version": "2.1.0",
-  "description": "Modular Ultimate Community Bot by Touchpoint Support",
+  "description": "Official Discord bot for SKAW GROUP",
   "main": "src/app.js",
   "type": "module",
   "scripts": {

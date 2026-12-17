@@ -191,6 +191,28 @@ test('empty Notes are omitted and non-empty Notes render a notes section', () =>
     assert.match(withNotes, /Check documents\./);
 });
 
+test('Un Warning Employee Logs stop at Request Reason and never render Additional Notes', () => {
+    const embed = buildEmployeeLogEmbed('unwarning', {
+        userId: '12345678901234567',
+        displayName: 'Trayvone_Holloway',
+        position: R.mechanicSenior,
+        warningRoleId: R.warning2,
+        warningLevel: '2/3',
+        reason: 'Dikarenakan tidak sengaja.',
+        notes: 'Staff Request ID: SKAW-UNW-TEST Original Warning Reason: Private detail Applicant Note: Internal note',
+        recordedBy: '12345678901234567',
+        recordId: 'SKAW-EL-UNW-TEST',
+    });
+    const description = embed.toJSON?.().description || embed.description;
+    assert.ok(description.includes('Request Reason'));
+    assert.ok(description.includes('Dikarenakan tidak sengaja.'));
+    assert.doesNotMatch(description, /ADDITIONAL NOTES/);
+    assert.doesNotMatch(description, /Staff Request ID/);
+    assert.doesNotMatch(description, /Original Warning Reason/);
+    assert.doesNotMatch(description, /Applicant Note/);
+    assert.match(description, /Record ID: SKAW-EL-UNW-TEST/);
+});
+
 test('published record button label and pencil icon are correct', () => {
     const row = buildEmployeeLogEditRow('SKAW-EL-TEST').toJSON();
     const editButton = row.components[0];

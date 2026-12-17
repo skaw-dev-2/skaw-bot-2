@@ -358,7 +358,9 @@ export function buildEmployeeLogEmbed(type, data = {}, bannerUrl = null) {
     ];
 
     const notes = cleanText(data.notes, 'Additional Notes', { required: false, maxLength: 900 });
-    if (notes) lines.push('', separator, '', '**ADDITIONAL NOTES**', notes);
+    // Un Warning records intentionally stop at Request Reason; internal request
+    // metadata and applicant notes remain in the Staff Request record, not this log.
+    if (notes && type !== 'unwarning') lines.push('', separator, '', '**ADDITIONAL NOTES**', notes);
 
     lines.push(
         '', separator, '',

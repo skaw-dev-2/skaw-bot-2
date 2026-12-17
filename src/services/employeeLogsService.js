@@ -370,7 +370,6 @@ export function buildEmployeeLogEmbed(type, data = {}, bannerUrl = null) {
             ? `-# ${template.actorLabel} ${SNOWFLAKE_RE.test(String(data.recordedBy || '')) ? actorMention(data) : 'SKAW Bot'}`
             : `-# ${template.actorLabel} ${actorMention(data)}`,
         `-# Published: ${formatTimestampWIB(now)}`,
-        `-# Published: ${formatTimestampWIB(now)}`,
         '-# SKAW GROUP · PEOPLE OPERATIONS',
     );
 

@@ -176,6 +176,7 @@ test('all eleven activity templates render with the approved heading and divider
         assert.ok(description.includes('**SKAW Management.**'), `${type} signature`);
         assert.doesNotMatch(description, /Record ID:/, `${type} public log hides internal record id`);
         assert.ok(description.includes('-# Published:'), `${type} timestamp`);
+        assert.equal((description.match(/-# Published:/g) || []).length, 1, `${type} has exactly one Published footer`);
         assert.doesNotMatch(description, /[😀-🙏]/u, `${type} should not contain emoji in the body`);
     }
 });

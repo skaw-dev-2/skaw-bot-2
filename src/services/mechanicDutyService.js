@@ -33,6 +33,8 @@ export const MECHANIC_DUTY = Object.freeze({
     retiredRoleId: '1429469335654633593',
     civilianRoleId: '1415329997396119603',
     reminderMs: 3 * 24 * 60 * 60 * 1000,
+    reminderDmRetryMs: 6 * 60 * 60 * 1000,
+    reminderDmManagementNoticeMs: 24 * 60 * 60 * 1000,
     firstWarningMs: 6 * 24 * 60 * 60 * 1000,
     warningStepMs: 3 * 24 * 60 * 60 * 1000,
     maxBackfillMessages: 1000,
@@ -100,9 +102,63 @@ export function parseMechanicDutyReport(content, expectedIcName = '') {
     return { valid: true, fields };
 }
 
+export function normalizeMechanicReminderDeliveryState(input = {}) {
+    const storedLastReminderAt = Number(input.lastReminderAt) || null;
+    const legacyDmFailure = Boolean(storedLastReminderAt)
+        && String(input.lastError || '').startsWith('DM gagal:');
+    const lastReminderAttemptAt = Number(input.lastReminderAttemptAt)
+        || (legacyDmFailure ? storedLastReminderAt : null);
+    return {
+        // Older builds saved lastReminderAt before attempting the DM. Re-open these
+        // as pending retries rather than treating a failed send as successful.
+        lastReminderAt: legacyDmFailure ? null : storedLastReminderAt,
+        lastReminderAttemptAt,
+        nextReminderAttemptAt: Number(input.nextReminderAttemptAt)
+            || (legacyDmFailure && lastReminderAttemptAt
+                ? lastReminderAttemptAt + MECHANIC_DUTY.reminderDmRetryMs
+                : null),
+        lastDmFailureNoticeAt: Number(input.lastDmFailureNoticeAt)
+            || (legacyDmFailure ? lastReminderAttemptAt : null),
+        dmFailureCount: Math.max(0, Number(input.dmFailureCount) || (legacyDmFailure ? 1 : 0)),
+    };
+}
+
+export function shouldAttemptMechanicDutyReminder(mechanic, now = Date.now()) {
+    if (Number(mechanic?.lastReminderAt) > 0) return false;
+    const baseline = Number(mechanic?.monitoringSince) || Number(mechanic?.mappedAt) || Number(now);
+    if (Math.max(0, Number(now) - baseline) < MECHANIC_DUTY.reminderMs) return false;
+    const nextAttemptAt = Number(mechanic?.nextReminderAttemptAt) || 0;
+    return Number(now) >= nextAttemptAt;
+}
+
+export function getMechanicDutyDmFailureReason(error) {
+    const code = Number(error?.code ?? error?.rawError?.code ?? error?.data?.code ?? 0);
+    const status = Number(error?.status ?? error?.statusCode ?? 0);
+    if (code === 50007) {
+        return 'Discord menolak DM (50007: penerima tidak dapat menerima pesan langsung dari bot). Periksa pengaturan privasi atau apakah bot diblokir.';
+    }
+    if (code === 50013) {
+        return 'Discord menolak DM (50013: Missing Permissions). Periksa akses bot.';
+    }
+    if (status === 429 || code === 429) {
+        return 'Discord sedang membatasi pengiriman pesan (rate limit 429).';
+    }
+    const detail = cleanText(error?.message || error?.rawError?.message || 'Unknown Discord DM error', 180);
+    return (code ? 'Discord error ' + code + ': ' : '') + detail;
+}
+
+function resetReminderDeliveryState(mechanic) {
+    mechanic.lastReminderAt = null;
+    mechanic.lastReminderAttemptAt = null;
+    mechanic.nextReminderAttemptAt = null;
+    mechanic.lastDmFailureNoticeAt = null;
+    mechanic.dmFailureCount = 0;
+}
+
 function normalizeMechanicRecord(userId, input = {}) {
     const mappedAt = Number(input.mappedAt) || Date.now();
     const monitoringSince = Number(input.monitoringSince) || mappedAt;
+    const reminderDelivery = normalizeMechanicReminderDeliveryState(input);
     return {
         userId,
         threadId: validId(input.threadId),
@@ -115,7 +171,7 @@ function normalizeMechanicRecord(userId, input = {}) {
         lastReportSubmitDate: cleanText(input.lastReportSubmitDate, 80),
         lastReportSubmitTime: cleanText(input.lastReportSubmitTime, 80),
         lastReportSenderId: validId(input.lastReportSenderId) || null,
-        lastReminderAt: Number(input.lastReminderAt) || null,
+        ...reminderDelivery,
         nextWarningAt: Number(input.nextWarningAt) || monitoringSince + MECHANIC_DUTY.firstWarningMs,
         absenceStartedAt: Number(input.absenceStartedAt) || null,
         active: input.active !== false,
@@ -308,7 +364,7 @@ function resetReportTimer(mechanic, report, now = Date.now()) {
     mechanic.lastReportSubmitTime = report.parsed.fields.submitTime;
     mechanic.lastReportSenderId = validId(report.message.author?.id) || null;
     mechanic.monitoringSince = timestamp;
-    mechanic.lastReminderAt = null;
+    resetReminderDeliveryState(mechanic);
     mechanic.nextWarningAt = timestamp + MECHANIC_DUTY.firstWarningMs;
     mechanic.lastError = '';
 }
@@ -595,7 +651,7 @@ async function createPendingDismissal(guild, mechanic, now) {
     return true;
 }
 
-async function processMechanic(client, guild, mechanic, now) {
+async function processMechanic(client, guild, mechanic, now, state) {
     const member = await guild.members.fetch(mechanic.userId).catch(() => null);
     if (!member) {
         mechanic.active = false;
@@ -631,7 +687,7 @@ async function processMechanic(client, guild, mechanic, now) {
     if (mechanic.absenceStartedAt) {
         mechanic.absenceStartedAt = null;
         mechanic.monitoringSince = now;
-        mechanic.lastReminderAt = null;
+        resetReminderDeliveryState(mechanic);
         mechanic.nextWarningAt = now + MECHANIC_DUTY.firstWarningMs;
         if (mechanic.pendingDismissal?.status === 'paused_absence') {
             mechanic.dismissalHistory.push({
@@ -648,29 +704,83 @@ async function processMechanic(client, guild, mechanic, now) {
 
     const baseline = Number(mechanic.monitoringSince) || Number(mechanic.mappedAt) || now;
     const elapsed = Math.max(0, now - baseline);
-    if (elapsed >= MECHANIC_DUTY.reminderMs && !mechanic.lastReminderAt) {
-        mechanic.lastReminderAt = now;
+    if (shouldAttemptMechanicDutyReminder(mechanic, now)) {
+        // Persist the retry deadline before contacting Discord; a restart won't immediately spam DM.
+        mechanic.lastReminderAttemptAt = now;
+        mechanic.nextReminderAttemptAt = now + MECHANIC_DUTY.reminderDmRetryMs;
         mechanic.lastStatus = 'Reminder · belum report';
         mechanic.lastStatusAt = now;
+        if (state) await writeState(client, guild.id, state);
+
         try {
             await sendReminder(member, mechanic);
+
+            // Count it as delivered only after Discord confirms member.send().
+            mechanic.lastReminderAt = now;
+            mechanic.lastReminderAttemptAt = now;
+            mechanic.nextReminderAttemptAt = null;
+            mechanic.lastDmFailureNoticeAt = null;
+            mechanic.dmFailureCount = 0;
             mechanic.lastError = '';
-            await managementNotice(
-                guild,
-                'MECHANIC DUTY · REMINDER',
-                '**' + safeName(mechanic.icName) + '** (<@' + mechanic.userId + '>) belum mengirim report valid selama **'
-                + formatElapsed(elapsed) + '**.\nWorkshop: **' + safeName(mechanic.workshop, 40) + '**\nReminder DM sudah dikirim.',
-                0xe6a23c,
-            );
+
+            // Posting to Management is independent: a channel failure must not imply a DM failure.
+            try {
+                await managementNotice(
+                    guild,
+                    'MECHANIC DUTY · REMINDER',
+                    '**' + safeName(mechanic.icName) + '** (<@' + mechanic.userId + '>) belum mengirim report valid selama **'
+                    + formatElapsed(elapsed) + '**.\nWorkshop: **' + safeName(mechanic.workshop, 40) + '**\nReminder DM berhasil dikirim.',
+                    0xe6a23c,
+                );
+            } catch (noticeError) {
+                console.warn('[Mechanic Duty] Reminder DM sent but Management notice failed:', {
+                    guildId: guild.id,
+                    userId: mechanic.userId,
+                    error: noticeError?.message || String(noticeError),
+                });
+            }
         } catch (error) {
-            mechanic.lastError = 'DM gagal: ' + cleanText(error?.message || error, 180);
-            await managementNotice(
-                guild,
-                'MECHANIC DUTY · REMINDER',
-                '**' + safeName(mechanic.icName) + '** (<@' + mechanic.userId + '>) belum mengirim report valid selama **'
-                + formatElapsed(elapsed) + '**.\nWorkshop: **' + safeName(mechanic.workshop, 40) + '**\nBot gagal mengirim DM; Management perlu ikut mengingatkan.',
-                0xe6a23c,
-            ).catch(() => null);
+            const failedAt = Date.now();
+            const failureReason = getMechanicDutyDmFailureReason(error);
+            mechanic.dmFailureCount = Math.max(0, Number(mechanic.dmFailureCount) || 0) + 1;
+            mechanic.lastError = 'DM gagal: ' + cleanText(failureReason, 240);
+            mechanic.lastReminderAt = null;
+            mechanic.lastReminderAttemptAt = failedAt;
+            mechanic.nextReminderAttemptAt = failedAt + MECHANIC_DUTY.reminderDmRetryMs;
+            mechanic.lastStatus = 'Reminder gagal · DM tidak terkirim';
+            mechanic.lastStatusAt = failedAt;
+
+            console.warn('[Mechanic Duty] Reminder DM delivery failed:', {
+                guildId: guild.id,
+                userId: mechanic.userId,
+                icName: mechanic.icName,
+                discordCode: error?.code ?? error?.rawError?.code ?? null,
+                httpStatus: error?.status ?? error?.statusCode ?? null,
+                attempt: mechanic.dmFailureCount,
+                retryAt: new Date(mechanic.nextReminderAttemptAt).toISOString(),
+                error: error?.message || String(error),
+            });
+
+            const shouldNotifyManagement = !mechanic.lastDmFailureNoticeAt
+                || failedAt - Number(mechanic.lastDmFailureNoticeAt) >= MECHANIC_DUTY.reminderDmManagementNoticeMs;
+            if (shouldNotifyManagement) {
+                mechanic.lastDmFailureNoticeAt = failedAt;
+                await managementNotice(
+                    guild,
+                    'MECHANIC DUTY · REMINDER',
+                    '**' + safeName(mechanic.icName) + '** (<@' + mechanic.userId + '>) belum mengirim report valid selama **'
+                    + formatElapsed(elapsed) + '**.\nWorkshop: **' + safeName(mechanic.workshop, 40) + '**\n'
+                    + '**DM gagal dikirim:** ' + escapeMarkdown(cleanText(failureReason, 260)) + '\n'
+                    + 'Bot akan mencoba kembali dalam **6 jam**. Management perlu ikut mengingatkan.',
+                    0xe6a23c,
+                ).catch(noticeError => {
+                    console.warn('[Mechanic Duty] Could not publish reminder DM failure to Management:', {
+                        guildId: guild.id,
+                        userId: mechanic.userId,
+                        error: noticeError?.message || String(noticeError),
+                    });
+                });
+            }
         }
     }
 
@@ -736,7 +846,7 @@ export async function processMechanicDutyMonitoring(client) {
                 for (const mechanic of Object.values(updated.mechanics)) {
                     try {
                         totals.mechanics++;
-                        await processMechanic(client, guild, mechanic, Date.now());
+                        await processMechanic(client, guild, mechanic, Date.now(), updated);
                     } catch (error) {
                         totals.errors++;
                         mechanic.lastError = cleanText(error?.message || error, 280);
@@ -993,7 +1103,7 @@ async function reconcileLatestReport(client, guild, mechanic) {
             stored.lastReportSenderId = null;
             stored.monitoringSince = now;
             stored.nextWarningAt = now + MECHANIC_DUTY.firstWarningMs;
-            stored.lastReminderAt = null;
+            resetReminderDeliveryState(stored);
             stored.lastStatus = 'Normal · report terakhir dihapus/tidak valid';
         }
         stored.lastStatusAt = Date.now();
@@ -1040,7 +1150,7 @@ export async function handleMechanicDutyMemberUpdate(oldMember, newMember, clien
             if (!oldDivision && newDivision) {
                 mechanic.active = true;
                 mechanic.monitoringSince = now;
-                mechanic.lastReminderAt = null;
+                resetReminderDeliveryState(mechanic);
                 mechanic.nextWarningAt = now + MECHANIC_DUTY.firstWarningMs;
             } else if (oldDivision && !newDivision) {
                 mechanic.active = false;
@@ -1060,7 +1170,7 @@ export async function handleMechanicDutyMemberUpdate(oldMember, newMember, clien
             } else if (oldAbsence && !newAbsence) {
                 mechanic.absenceStartedAt = null;
                 mechanic.monitoringSince = now;
-                mechanic.lastReminderAt = null;
+                resetReminderDeliveryState(mechanic);
                 mechanic.nextWarningAt = now + MECHANIC_DUTY.firstWarningMs;
                 if (mechanic.pendingDismissal?.status === 'paused_absence') {
                     mechanic.dismissalHistory.push({
@@ -1077,7 +1187,7 @@ export async function handleMechanicDutyMemberUpdate(oldMember, newMember, clien
 
             if (oldWarnings.length && !newWarnings.length) {
                 mechanic.monitoringSince = now;
-                mechanic.lastReminderAt = null;
+                resetReminderDeliveryState(mechanic);
                 mechanic.nextWarningAt = now + MECHANIC_DUTY.firstWarningMs;
                 if (mechanic.pendingDismissal?.status === 'pending') {
                     mechanic.pendingDismissal.status = 'warning_cleared';
@@ -1264,7 +1374,7 @@ async function rejectDismissal(client, guild, userId, requestId, actorId) {
         request.rejectedBy = actorId;
         request.decidedAt = now;
         mechanic.monitoringSince = now;
-        mechanic.lastReminderAt = null;
+        resetReminderDeliveryState(mechanic);
         mechanic.nextWarningAt = now + MECHANIC_DUTY.firstWarningMs;
         mechanic.lastStatus = 'Dismissal ditolak Management · monitoring dilanjutkan';
         mechanic.lastStatusAt = now;

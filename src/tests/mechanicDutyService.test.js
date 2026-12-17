@@ -4,6 +4,9 @@ import {
     MECHANIC_DUTY,
     getMechanicDutyState,
     getMechanicDutyNoReportElapsed,
+    normalizeMechanicReminderDeliveryState,
+    shouldAttemptMechanicDutyReminder,
+    getMechanicDutyDmFailureReason,
     mapMechanicDutyThread,
     normalizeMechanicIcName,
     parseMechanicDutyReport,
@@ -133,6 +136,49 @@ test('dashboard No report duration falls back to monitoring start when no valid 
         getMechanicDutyNoReportElapsed({ lastValidReportAt: null, monitoringSince }, now),
         (4 * 60 + 15) * 60 * 1000,
     );
+});
+
+test('legacy failed DM attempts are reopened and scheduled for retry', () => {
+    const failedAt = Date.UTC(2026, 11, 15, 13, 0);
+    const normalized = normalizeMechanicReminderDeliveryState({
+        lastReminderAt: failedAt,
+        lastError: 'DM gagal: DiscordAPIError[50007]: Cannot send messages to this user',
+    });
+    assert.equal(normalized.lastReminderAt, null);
+    assert.equal(normalized.lastReminderAttemptAt, failedAt);
+    assert.equal(normalized.nextReminderAttemptAt, failedAt + 6 * 60 * 60 * 1000);
+    assert.equal(normalized.dmFailureCount, 1);
+});
+
+test('successfully delivered reminder stays complete and does not send again', () => {
+    const deliveredAt = Date.UTC(2026, 11, 15, 13, 0);
+    const normalized = normalizeMechanicReminderDeliveryState({ lastReminderAt: deliveredAt });
+    assert.equal(normalized.lastReminderAt, deliveredAt);
+    assert.equal(shouldAttemptMechanicDutyReminder({
+        monitoringSince: deliveredAt - MECHANIC_DUTY.reminderMs,
+        ...normalized,
+    }, deliveredAt + 60 * 60 * 1000), false);
+});
+
+test('failed DM is retried after the retry deadline rather than every cron tick', () => {
+    const now = Date.UTC(2026, 11, 17, 10, 0);
+    const baseline = now - MECHANIC_DUTY.reminderMs - 1000;
+    assert.equal(shouldAttemptMechanicDutyReminder({
+        monitoringSince: baseline,
+        lastReminderAt: null,
+        nextReminderAttemptAt: now + MECHANIC_DUTY.reminderDmRetryMs,
+    }, now), false);
+    assert.equal(shouldAttemptMechanicDutyReminder({
+        monitoringSince: baseline,
+        lastReminderAt: null,
+        nextReminderAttemptAt: now - 1,
+    }, now), true);
+});
+
+test('Discord closed-DM failure code is explained clearly', () => {
+    const reason = getMechanicDutyDmFailureReason({ code: 50007 });
+    assert.match(reason, /50007/);
+    assert.match(reason, /tidak dapat menerima pesan langsung/i);
 });
 
 test('the feature is disabled by default and the management mapping is stored by Discord user ID', async () => {

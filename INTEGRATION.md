@@ -1,6 +1,6 @@
-# SKAW GROUP — SKAW GROUP Boombox Converter Integration Pack
+# SKAW GROUP — Boombox Converter Integration Pack
 
-This is an OVERLAY/INTEGRATION PACK for the existing SKAW GROUP/SKAW Group repository.
+This is an OVERLAY/INTEGRATION PACK for the existing SKAW GROUP repository.
 It is not a replacement for the full SKAW GROUP repository.
 
 ## Included

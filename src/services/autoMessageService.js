@@ -1,5 +1,5 @@
 // autoMessageService.js
-// Persistent scheduled auto-message service for SKAW GROUP / SKAW GROUP.
+// Persistent scheduled auto-message service for SKAW GROUP.
 // Uses the existing client.db key-value interface.
 
 import { EmbedBuilder } from 'discord.js';

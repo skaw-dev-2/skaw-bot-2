@@ -8,6 +8,7 @@ import {
     shouldAttemptMechanicDutyReminder,
     getMechanicDutyDmFailureReason,
     mapMechanicDutyThread,
+    processMechanicDutyMonitoring,
     normalizeMechanicIcName,
     parseMechanicDutyReport,
 } from '../services/mechanicDutyService.js';
@@ -30,6 +31,7 @@ function createRuntime() {
         },
     };
     const dashboardMessages = [];
+    const sentDirectMessages = [];
     const dashboardChannel = {
         id: MECHANIC_DUTY.managementChannelId,
         guildId: GUILD_ID,
@@ -63,6 +65,10 @@ function createRuntime() {
         id: MEMBER_ID,
         displayName: 'Different Discord Nickname',
         roles: { cache: new Set([MECHANIC_DUTY.mechanicDivisionRoleId]) },
+        async send(payload) {
+            sentDirectMessages.push(payload);
+            return { id: 'dm-message-' + sentDirectMessages.length };
+        },
     };
     const client = {
         db: {
@@ -87,7 +93,8 @@ function createRuntime() {
         members: { cache: new Map([[MEMBER_ID, member]]), async fetch(id) { return id === MEMBER_ID ? member : null; } },
         channels: { async fetch(id) { return id === MECHANIC_DUTY.managementChannelId ? dashboardChannel : null; } },
     };
-    return { client, guild, member, thread, store, dashboardMessages };
+    client.guilds = { cache: new Map([[GUILD_ID, guild]]) };
+    return { client, guild, member, thread, store, dashboardMessages, sentDirectMessages };
 }
 
 test('underscore, dash and spaces in IC names are treated as the same name', () => {
@@ -173,6 +180,56 @@ test('failed DM is retried after the retry deadline rather than every cron tick'
         lastReminderAt: null,
         nextReminderAttemptAt: now - 1,
     }, now), true);
+});
+
+test('legacy invalid Discord 50035 reminder payloads are retried immediately after the fix', () => {
+    const now = Date.UTC(2026, 11, 20, 12, 0);
+    const failedAt = now - 60 * 60 * 1000;
+    const normalized = normalizeMechanicReminderDeliveryState({
+        lastReminderAt: null,
+        lastReminderAttemptAt: failedAt,
+        nextReminderAttemptAt: failedAt + MECHANIC_DUTY.reminderDmRetryMs,
+        dmFailureCount: 4,
+        lastError: 'DM gagal: Discord error 50035: Invalid Form Body allowed_mentions.parse[0]',
+    });
+
+    assert.equal(normalized.lastReminderAt, null);
+    assert.equal(normalized.nextReminderAttemptAt, null);
+    assert.equal(shouldAttemptMechanicDutyReminder({
+        monitoringSince: now - MECHANIC_DUTY.reminderMs - 1000,
+        ...normalized,
+    }, now), true);
+});
+
+test('Mechanic Duty reminder DM uses a valid allowed_mentions payload and records delivery', async () => {
+    const { client, guild, store, sentDirectMessages } = createRuntime();
+    await mapMechanicDutyThread(client, guild, {
+        mechanicUserId: MEMBER_ID,
+        threadId: THREAD_ID,
+        icName: 'Jimi_Oscar',
+        actorId: '99999999999999999',
+    });
+
+    const stateKey = 'guild:' + GUILD_ID + ':mechanic_duty:v1';
+    const state = store.get(stateKey);
+    const now = Date.now();
+    state.enabled = true;
+    state.mechanics[MEMBER_ID].monitoringSince = now - MECHANIC_DUTY.reminderMs - 60_000;
+    state.mechanics[MEMBER_ID].nextWarningAt = now + MECHANIC_DUTY.firstWarningMs;
+    store.set(stateKey, state);
+
+    const totals = await processMechanicDutyMonitoring(client);
+    assert.equal(sentDirectMessages.length, 1);
+    assert.deepEqual(sentDirectMessages[0].allowedMentions, { parse: [] });
+    assert.equal(sentDirectMessages[0].embeds.length, 1);
+
+    const saved = store.get(stateKey).mechanics[MEMBER_ID];
+    assert.ok(saved.lastReminderAt > 0);
+    assert.equal(saved.nextReminderAttemptAt, null);
+    assert.equal(totals.reminders, 1);
+
+    await processMechanicDutyMonitoring(client);
+    assert.equal(sentDirectMessages.length, 1, 'a delivered reminder must not be sent again');
 });
 
 test('Discord closed-DM failure code is explained clearly', () => {

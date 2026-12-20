@@ -104,8 +104,14 @@ export function parseMechanicDutyReport(content, expectedIcName = '') {
 
 export function normalizeMechanicReminderDeliveryState(input = {}) {
     const storedLastReminderAt = Number(input.lastReminderAt) || null;
+    const lastError = String(input.lastError || '');
     const legacyDmFailure = Boolean(storedLastReminderAt)
-        && String(input.lastError || '').startsWith('DM gagal:');
+        && lastError.startsWith('DM gagal:');
+    // A previous 50035 was caused by an invalid request payload in this bot build.
+    // Once the payload is fixed, retry that pending reminder immediately instead
+    // of making the mechanic wait for the obsolete six-hour deadline.
+    const invalidDmPayloadFailure = lastError.startsWith('DM gagal:')
+        && /50035|Invalid Form Body|allowed_mentions\\.parse/i.test(lastError);
     const lastReminderAttemptAt = Number(input.lastReminderAttemptAt)
         || (legacyDmFailure ? storedLastReminderAt : null);
     return {
@@ -113,10 +119,12 @@ export function normalizeMechanicReminderDeliveryState(input = {}) {
         // as pending retries rather than treating a failed send as successful.
         lastReminderAt: legacyDmFailure ? null : storedLastReminderAt,
         lastReminderAttemptAt,
-        nextReminderAttemptAt: Number(input.nextReminderAttemptAt)
-            || (legacyDmFailure && lastReminderAttemptAt
-                ? lastReminderAttemptAt + MECHANIC_DUTY.reminderDmRetryMs
-                : null),
+        nextReminderAttemptAt: invalidDmPayloadFailure
+            ? null
+            : Number(input.nextReminderAttemptAt)
+                || (legacyDmFailure && lastReminderAttemptAt
+                    ? lastReminderAttemptAt + MECHANIC_DUTY.reminderDmRetryMs
+                    : null),
         lastDmFailureNoticeAt: Number(input.lastDmFailureNoticeAt)
             || (legacyDmFailure ? lastReminderAttemptAt : null),
         dmFailureCount: Math.max(0, Number(input.dmFailureCount) || (legacyDmFailure ? 1 : 0)),
@@ -518,7 +526,10 @@ async function sendReminder(member, mechanic) {
         ].join('\n'))
         .setFooter({ text: 'SKAW GROUP · Mechanic Division' })
         .setTimestamp(new Date());
-    return member.send({ embeds: [embed], allowedMentions: { parse: [member.id], users: [member.id] } });
+    // This DM does not need to mention/ping the recipient. Discord's
+    // allowed_mentions.parse only accepts "users", "roles", or "everyone";
+    // user IDs belong in the separate users field, never inside parse.
+    return member.send({ embeds: [embed], allowedMentions: { parse: [] } });
 }
 
 function currentStatus(member, mechanic, now) {

@@ -9,6 +9,7 @@ import {
     getMechanicDutyDmFailureReason,
     mapMechanicDutyThread,
     processMechanicDutyMonitoring,
+    sendManualMechanicDutyReminderSweep,
     normalizeMechanicIcName,
     parseMechanicDutyReport,
 } from '../services/mechanicDutyService.js';
@@ -238,6 +239,65 @@ test('Mechanic Duty reminder DM uses a valid allowed_mentions payload and record
 
     await processMechanicDutyMonitoring(client);
     assert.equal(sentDirectMessages.length, 1, 'a delivered reminder must not be sent again');
+});
+
+test('manual reminder campaign resends only overdue active mechanics and is idempotent', async () => {
+    const { client, guild, store, sentDirectMessages } = createRuntime();
+    await mapMechanicDutyThread(client, guild, {
+        mechanicUserId: MEMBER_ID,
+        threadId: THREAD_ID,
+        icName: 'Jimi_Oscar',
+        actorId: '99999999999999999',
+    });
+
+    const stateKey = 'guild:' + GUILD_ID + ':mechanic_duty:v1';
+    const state = store.get(stateKey);
+    const now = Date.now();
+    state.enabled = true;
+    state.mechanics[MEMBER_ID].lastValidReportAt = now - MECHANIC_DUTY.reminderMs - 60_000;
+    state.mechanics[MEMBER_ID].monitoringSince = now - MECHANIC_DUTY.reminderMs - 60_000;
+    state.mechanics[MEMBER_ID].lastReminderAt = now - 60_000;
+    store.set(stateKey, state);
+
+    const campaignId = 'manual-reminder-test-2026-12-20';
+    const first = await sendManualMechanicDutyReminderSweep(client, campaignId);
+    assert.equal(first.eligible, 1);
+    assert.equal(first.sent, 1);
+    assert.equal(first.failed, 0);
+    assert.equal(sentDirectMessages.length, 1);
+    assert.match(
+        (sentDirectMessages[0].embeds[0].toJSON?.() || sentDirectMessages[0].embeds[0].data).description,
+        /report duty yang valid selama/,
+    );
+    assert.equal(store.get(stateKey).mechanics[MEMBER_ID].manualReminderCampaignId, campaignId);
+
+    const second = await sendManualMechanicDutyReminderSweep(client, campaignId);
+    assert.equal(second.sent, 0);
+    assert.equal(second.alreadyProcessed, 1);
+    assert.equal(sentDirectMessages.length, 1, 'a campaign retry must not send a duplicate DM');
+});
+
+test('manual reminder campaign excludes mechanics who are on Absence', async () => {
+    const { client, guild, member, store, sentDirectMessages } = createRuntime();
+    await mapMechanicDutyThread(client, guild, {
+        mechanicUserId: MEMBER_ID,
+        threadId: THREAD_ID,
+        icName: 'Jimi_Oscar',
+        actorId: '99999999999999999',
+    });
+
+    const stateKey = 'guild:' + GUILD_ID + ':mechanic_duty:v1';
+    const state = store.get(stateKey);
+    const now = Date.now();
+    state.enabled = true;
+    state.mechanics[MEMBER_ID].lastValidReportAt = now - MECHANIC_DUTY.reminderMs - 60_000;
+    store.set(stateKey, state);
+    member.roles.cache.add(MECHANIC_DUTY.absenceRoleId);
+
+    const result = await sendManualMechanicDutyReminderSweep(client, 'manual-reminder-absence-test');
+    assert.equal(result.eligible, 0);
+    assert.equal(result.skipped, 1);
+    assert.equal(sentDirectMessages.length, 0);
 });
 
 test('Discord closed-DM failure code is explained clearly', () => {

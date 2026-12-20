@@ -191,6 +191,7 @@ function normalizeMechanicRecord(userId, input = {}) {
         dismissalHistory: Array.isArray(input.dismissalHistory) ? input.dismissalHistory.slice(-20) : [],
         warningHistory: Array.isArray(input.warningHistory) ? input.warningHistory.slice(-30) : [],
         lastError: cleanText(input.lastError, 300),
+        manualReminderCampaignId: cleanText(input.manualReminderCampaignId, 100),
     };
 }
 
@@ -851,6 +852,151 @@ async function processMechanic(client, guild, mechanic, now, state) {
             mechanic.lastError = cleanText(error?.message || error, 280);
         });
     }
+}
+
+export async function sendManualMechanicDutyReminderSweep(client, campaignId) {
+    const id = cleanText(campaignId, 100);
+    if (!id) throw new Error('Campaign ID wajib diisi untuk pengiriman reminder manual.');
+    assertPersistentStorage(client);
+
+    const totals = {
+        guilds: 0,
+        scanned: 0,
+        eligible: 0,
+        sent: 0,
+        failed: 0,
+        skipped: 0,
+        alreadyProcessed: 0,
+    };
+
+    for (const guild of client.guilds.cache.values()) {
+        const initial = await readState(client, guild.id);
+        if (!initial.enabled) continue;
+        totals.guilds += 1;
+
+        await withGuildLock(guild.id, async () => {
+            const state = await readState(client, guild.id);
+            for (const mechanic of Object.values(state.mechanics)) {
+                totals.scanned += 1;
+                if (mechanic.manualReminderCampaignId === id) {
+                    totals.alreadyProcessed += 1;
+                    continue;
+                }
+                if (!mechanic.active) {
+                    totals.skipped += 1;
+                    continue;
+                }
+
+                const member = await guild.members.fetch(mechanic.userId).catch(() => null);
+                if (!member
+                    || !memberHasRole(member, MECHANIC_DUTY.mechanicDivisionRoleId)
+                    || memberHasRole(member, MECHANIC_DUTY.absenceRoleId)) {
+                    totals.skipped += 1;
+                    continue;
+                }
+
+                const now = Date.now();
+                const elapsed = getMechanicDutyNoReportElapsed(mechanic, now);
+                if (elapsed < MECHANIC_DUTY.reminderMs) {
+                    totals.skipped += 1;
+                    continue;
+                }
+
+                totals.eligible += 1;
+
+                // Persist the campaign claim before sending so a service restart cannot
+                // cause the same one-time test campaign to DM this mechanic twice.
+                mechanic.manualReminderCampaignId = id;
+                mechanic.lastReminderAttemptAt = now;
+                await writeState(client, guild.id, state);
+
+                try {
+                    const deliveredMessage = await sendReminder(member, mechanic);
+                    const sentAt = Date.now();
+                    mechanic.lastReminderAt = sentAt;
+                    mechanic.lastReminderAttemptAt = sentAt;
+                    mechanic.nextReminderAttemptAt = null;
+                    mechanic.lastDmFailureNoticeAt = null;
+                    mechanic.dmFailureCount = 0;
+                    mechanic.lastError = '';
+                    mechanic.lastStatus = 'Reminder · pengiriman manual berhasil';
+                    mechanic.lastStatusAt = sentAt;
+                    totals.sent += 1;
+
+                    console.info('[Mechanic Duty] Manual reminder DM delivered:', {
+                        campaignId: id,
+                        guildId: guild.id,
+                        userId: mechanic.userId,
+                        icName: mechanic.icName,
+                        workshop: mechanic.workshop,
+                        messageId: deliveredMessage?.id || null,
+                        deliveredAt: new Date(sentAt).toISOString(),
+                    });
+
+                    await writeState(client, guild.id, state);
+                    await managementNotice(
+                        guild,
+                        'MECHANIC DUTY · MANUAL REMINDER',
+                        '**' + safeName(mechanic.icName) + '** (<@' + mechanic.userId + '>) menerima DM reminder uji coba.\n'
+                            + 'Workshop: **' + safeName(mechanic.workshop, 40) + '**\n'
+                            + 'Tidak ada report valid selama **' + formatElapsed(elapsed) + '**.',
+                        0xe6a23c,
+                    ).catch(noticeError => {
+                        console.warn('[Mechanic Duty] Manual reminder delivered but Management notice failed:', {
+                            guildId: guild.id,
+                            userId: mechanic.userId,
+                            error: noticeError?.message || String(noticeError),
+                        });
+                    });
+                } catch (error) {
+                    const failedAt = Date.now();
+                    const failureReason = getMechanicDutyDmFailureReason(error);
+                    mechanic.lastReminderAt = null;
+                    mechanic.lastReminderAttemptAt = failedAt;
+                    mechanic.nextReminderAttemptAt = failedAt + MECHANIC_DUTY.reminderDmRetryMs;
+                    mechanic.dmFailureCount = Math.max(0, Number(mechanic.dmFailureCount) || 0) + 1;
+                    mechanic.lastError = 'DM gagal: ' + cleanText(failureReason, 240);
+                    mechanic.lastStatus = 'Reminder gagal · DM tidak terkirim';
+                    mechanic.lastStatusAt = failedAt;
+                    totals.failed += 1;
+
+                    console.warn('[Mechanic Duty] Manual reminder DM delivery failed:', {
+                        campaignId: id,
+                        guildId: guild.id,
+                        userId: mechanic.userId,
+                        icName: mechanic.icName,
+                        discordCode: error?.code ?? error?.rawError?.code ?? null,
+                        retryAt: new Date(mechanic.nextReminderAttemptAt).toISOString(),
+                        error: error?.message || String(error),
+                    });
+
+                    await writeState(client, guild.id, state);
+                    await managementNotice(
+                        guild,
+                        'MECHANIC DUTY · MANUAL REMINDER',
+                        '**' + safeName(mechanic.icName) + '** (<@' + mechanic.userId + '>) belum menerima DM reminder uji coba.\n'
+                            + '**Alasan:** ' + escapeMarkdown(cleanText(failureReason, 240))
+                            + '\nBot akan mencoba kembali dalam **6 jam**.',
+                        0xe6a23c,
+                    ).catch(noticeError => {
+                        console.warn('[Mechanic Duty] Could not publish manual reminder failure to Management:', {
+                            guildId: guild.id,
+                            userId: mechanic.userId,
+                            error: noticeError?.message || String(noticeError),
+                        });
+                    });
+                }
+            }
+
+            await writeState(client, guild.id, state);
+            await refreshMechanicDutyDashboard(client, guild).catch(error => {
+                console.warn('[Mechanic Duty] Could not refresh dashboard after manual reminder sweep:', error?.message || error);
+            });
+        });
+    }
+
+    console.info('[Mechanic Duty] Manual reminder resend campaign completed:', { campaignId: id, ...totals });
+    return totals;
 }
 
 export async function processMechanicDutyMonitoring(client) {

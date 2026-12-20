@@ -12,7 +12,7 @@ import { logger, startupLog, shutdownLog } from './utils/logger.js';
 import { checkBirthdays } from './services/birthdayService.js';
 import { checkGiveaways } from './services/giveawayService.js';
 import { checkStaffAbsenceLifecycle } from './services/staffRequestService.js';
-import { processMechanicDutyMonitoring } from './services/mechanicDutyService.js';
+import { processMechanicDutyMonitoring, sendManualMechanicDutyReminderSweep } from './services/mechanicDutyService.js';
 import { loadCommands, registerCommands as registerSlashCommands } from './handlers/loaders/commandLoader.js';
 import { runSafeTask, handleTaskError, ErrorCodes } from './utils/errorHandler.js';
 import { initializeMusic } from './services/music/riffySetup.js';
@@ -107,6 +107,17 @@ class SkawGroupBot extends Client {
       );
       
       this.setupCronJobs();
+
+      const manualReminderCampaignId = String(process.env.MECHANIC_DUTY_REMINDER_RESEND_CAMPAIGN || '').trim();
+      if (manualReminderCampaignId) {
+        startupLog('Running one-time Mechanic Duty reminder resend campaign...');
+        try {
+          const summary = await sendManualMechanicDutyReminderSweep(this, manualReminderCampaignId);
+          startupLog('Mechanic Duty manual reminder campaign completed: ' + JSON.stringify(summary));
+        } catch (error) {
+          logger.error('Mechanic Duty manual reminder campaign failed:', error);
+        }
+      }
     } catch (error) {
       logger.error('Failed to start bot:', error);
       process.exit(1);

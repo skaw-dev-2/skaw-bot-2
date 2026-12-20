@@ -222,6 +222,14 @@ test('Mechanic Duty reminder DM uses a valid allowed_mentions payload and record
     assert.equal(sentDirectMessages.length, 1);
     assert.deepEqual(sentDirectMessages[0].allowedMentions, { parse: [] });
     assert.equal(sentDirectMessages[0].embeds.length, 1);
+    const reminderEmbed = sentDirectMessages[0].embeds[0].toJSON?.()
+        || sentDirectMessages[0].embeds[0].data
+        || sentDirectMessages[0].embeds[0];
+    assert.equal(reminderEmbed.title, 'MECHANIC DUTY REMINDER');
+    assert.match(reminderEmbed.description, /Halo, \\*\\*Jimi_Oscar\\*\\*!/);
+    assert.match(reminderEmbed.description, /report duty yang valid selama \\*\\*3 hari 0 jam\\*\\*/);
+    assert.match(reminderEmbed.description, /MECHANIC DUTY|ss-report-mechanic/i);
+    assert.match(reminderEmbed.footer?.text || '', /SKAW GROUP · MECHANIC DIVISION · PEOPLE OPERATIONS/);
 
     const saved = store.get(stateKey).mechanics[MEMBER_ID];
     assert.ok(saved.lastReminderAt > 0);

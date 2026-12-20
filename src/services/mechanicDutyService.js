@@ -515,17 +515,24 @@ async function updateDismissalMessage(guild, mechanic) {
 }
 
 async function sendReminder(member, mechanic) {
+    const now = Date.now();
+    const noReportDuration = formatElapsed(getMechanicDutyNoReportElapsed(mechanic, now));
     const embed = new EmbedBuilder()
         .setColor(0xe6a23c)
         .setTitle('MECHANIC DUTY REMINDER')
         .setDescription([
-            'Hai **' + safeName(mechanic.icName) + '**, bot belum menemukan report duty valid di thread kamu.',
+            'Halo, **' + safeName(mechanic.icName) + '**!',
             '',
-            'Silakan kirim report melalui forum <#' + MECHANIC_DUTY.forumChannelId + '> menggunakan format yang sudah ditentukan.',
-            'Kalau sedang izin, pastikan role **Absence** sudah diberikan Management.',
+            'Berdasarkan hasil monitoring **SKAW GROUP**, kamu belum mengirimkan **report duty yang valid selama ' + noReportDuration + '**.',
+            '',
+            'Mohon segera mengirimkan report duty melalui forum <#' + MECHANIC_DUTY.forumChannelId + '> sesuai format yang telah ditentukan agar aktivitas duty kamu tercatat dengan baik.',
+            '',
+            'Apabila sedang berhalangan bertugas, pastikan kamu telah mengajukan izin dan mendapatkan persetujuan Management melalui prosedur **Absence**.',
+            '',
+            'Terima kasih atas perhatian dan tanggung jawabmu.',
         ].join('\n'))
-        .setFooter({ text: 'SKAW GROUP · Mechanic Division' })
-        .setTimestamp(new Date());
+        .setFooter({ text: 'SKAW GROUP · MECHANIC DIVISION · PEOPLE OPERATIONS' })
+        .setTimestamp(new Date(now));
     // This DM does not need to mention/ping the recipient. Discord's
     // allowed_mentions.parse only accepts "users", "roles", or "everyone";
     // user IDs belong in the separate users field, never inside parse.

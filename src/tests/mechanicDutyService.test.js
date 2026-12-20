@@ -228,7 +228,7 @@ test('Mechanic Duty reminder DM uses a valid allowed_mentions payload and record
     assert.equal(reminderEmbed.title, 'MECHANIC DUTY REMINDER');
     assert.match(reminderEmbed.description, /Halo, \*\*Jimi\\_Oscar\*\*!/);
     assert.match(reminderEmbed.description, /report duty yang valid selama \\*\\*3 hari 0 jam\\*\\*/);
-    assert.match(reminderEmbed.description, /MECHANIC DUTY|ss-report-mechanic/i);
+    assert.match(reminderEmbed.description, /forum <#1536249043481530438>/i);
     assert.match(reminderEmbed.footer?.text || '', /SKAW GROUP · MECHANIC DIVISION · PEOPLE OPERATIONS/);
 
     const saved = store.get(stateKey).mechanics[MEMBER_ID];

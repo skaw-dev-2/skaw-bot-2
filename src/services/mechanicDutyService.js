@@ -989,9 +989,12 @@ export async function sendManualMechanicDutyReminderSweep(client, campaignId) {
             }
 
             await writeState(client, guild.id, state);
-            await refreshMechanicDutyDashboard(client, guild).catch(error => {
-                console.warn('[Mechanic Duty] Could not refresh dashboard after manual reminder sweep:', error?.message || error);
-            });
+        });
+
+        // Refresh after releasing the guild lock: dashboard refresh may acquire
+        // the same lock when it needs to persist a newly-created dashboard message.
+        await refreshMechanicDutyDashboard(client, guild).catch(error => {
+            console.warn('[Mechanic Duty] Could not refresh dashboard after manual reminder sweep:', error?.message || error);
         });
     }
 

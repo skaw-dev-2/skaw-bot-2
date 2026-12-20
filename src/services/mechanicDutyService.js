@@ -111,7 +111,7 @@ export function normalizeMechanicReminderDeliveryState(input = {}) {
     // Once the payload is fixed, retry that pending reminder immediately instead
     // of making the mechanic wait for the obsolete six-hour deadline.
     const invalidDmPayloadFailure = lastError.startsWith('DM gagal:')
-        && /50035|Invalid Form Body|allowed_mentions\\.parse/i.test(lastError);
+        && /50035|Invalid Form Body|allowed_mentions[.]parse/i.test(lastError);
     const lastReminderAttemptAt = Number(input.lastReminderAttemptAt)
         || (legacyDmFailure ? storedLastReminderAt : null);
     return {

@@ -724,7 +724,18 @@ async function processMechanic(client, guild, mechanic, now, state) {
         if (state) await writeState(client, guild.id, state);
 
         try {
-            await sendReminder(member, mechanic);
+            const deliveredMessage = await sendReminder(member, mechanic);
+
+            // This line is emitted only after Discord confirms member.send().
+            console.info('[Mechanic Duty] Reminder DM delivered:', {
+                guildId: guild.id,
+                userId: mechanic.userId,
+                icName: mechanic.icName,
+                workshop: mechanic.workshop,
+                attempt: Math.max(0, Number(mechanic.dmFailureCount) || 0) + 1,
+                messageId: deliveredMessage?.id || null,
+                deliveredAt: new Date().toISOString(),
+            });
 
             // Count it as delivered only after Discord confirms member.send().
             mechanic.lastReminderAt = now;

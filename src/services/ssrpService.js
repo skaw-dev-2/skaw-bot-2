@@ -1239,10 +1239,11 @@ async function validateSsrpActivation(guild, state) {
     const schedulePermissions = scheduleChannel.permissionsFor(botMember);
     if (!schedulePermissions?.has([
         PermissionFlagsBits.ViewChannel,
+        PermissionFlagsBits.ReadMessageHistory,
         PermissionFlagsBits.SendMessages,
         PermissionFlagsBits.EmbedLinks,
     ])) {
-        throw new Error('Bot membutuhkan View Channel, Send Messages, dan Embed Links di #ssrp-schedule.');
+        throw new Error('Bot membutuhkan View Channel, Read Message History, Send Messages, dan Embed Links di #ssrp-schedule.');
     }
     const forumPermissions = forum.permissionsFor(botMember);
     if (!forumPermissions?.has([
@@ -1505,7 +1506,7 @@ export async function processSsrpAutomation(client) {
             if (state.scheduleMessageId && state.scheduleDesignVersion < 14) {
                 await syncSsrpMembers(client, guild).catch(error => logger.warn('[SSRP] Initial member sync failed: ' + error.message));
                 state = await readState(client, guild.id);
-                if (state.scheduleMessageId && state.scheduleDesignVersion < 12) {
+                if (state.scheduleMessageId && state.scheduleDesignVersion < 14) {
                     await publishSsrpSchedule(client, guild).catch(error => logger.warn('[SSRP] Schedule design refresh failed: ' + error.message));
                     state = await readState(client, guild.id);
                 }

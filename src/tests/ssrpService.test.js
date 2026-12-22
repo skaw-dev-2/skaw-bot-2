@@ -434,15 +434,18 @@ test('concurrent SSRP publishes are serialized and do not create duplicate messa
         channels: { fetch: async () => channel },
     };
 
+    const expectedParts = buildSsrpScheduleMessages(await getSsrpState({
+        db: { get: async (_key, fallback) => fallback, set: async () => true },
+    }, guildId));
     const [first, second] = await Promise.all([
         publishSsrpSchedule(client, guild),
         publishSsrpSchedule(client, guild),
     ]);
 
-    assert.equal(first.length, 2);
+    assert.equal(first.length, expectedParts.length);
     assert.deepEqual(second, first);
-    assert.equal(sendCount, 2, 'only the two expected schedule parts should be sent');
-    assert.equal(channelMessages.size, 2, 'the channel should contain exactly the two current schedule messages');
+    assert.equal(sendCount, expectedParts.length, 'only one set of schedule parts should be sent');
+    assert.equal(channelMessages.size, expectedParts.length, 'the channel should contain exactly one current schedule set');
     assert.deepEqual(storedState.scheduleMessageIds, first);
 });
 

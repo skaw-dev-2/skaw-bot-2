@@ -232,8 +232,8 @@ export function buildSsrpScheduleEmbeds(state) {
     };
     const dayShort = { 0: 'MIN', 1: 'SEN', 2: 'SEL', 3: 'RAB', 4: 'KAM', 5: 'JUM', 6: 'SAB' };
 
-    // One embed keeps the whole announcement visually consistent. Two workshop
-    // fields plus an invisible third field form aligned desktop rows.
+    // Use a single-column layout: Discord's inline fields wrap unpredictably on
+    // narrow screens, while full-width fields remain readable on desktop and mobile.
     const embed = new EmbedBuilder()
         .setColor(SSRP.color)
         .setAuthor({ name: 'SKAW GROUP  /  MECHANIC DIVISION' })
@@ -242,41 +242,31 @@ export function buildSsrpScheduleEmbeds(state) {
             '**MINGGU KE-' + week.weekOfMonth + '  ·  ' + week.monthName.toLocaleUpperCase('id-ID') + ' ' + week.year + '**',
             '**' + week.startLabel.toUpperCase() + '  —  ' + week.endLabel.toUpperCase() + '**',
             '',
-            'Jadwal resmi Screenshot Roleplay untuk seluruh workshop SKAW Group.',
+            'Jadwal resmi Screenshot Roleplay seluruh workshop SKAW Group.',
             '',
-            '**' + String(active.length).padStart(2, '0') + ' WORKSHOP AKTIF**'
-                + '   ·   **' + String(totalAssignments).padStart(2, '0') + ' PENUGASAN**'
-                + '   ·   ' + (state.enabled ? '🟢 **REMINDER ACTIVE**' : '⚪ **REMINDER DISABLED**'),
+            '**' + String(active.length).padStart(2, '0') + ' WORKSHOP AKTIF  ·  '
+                + String(totalAssignments).padStart(2, '0') + ' PENUGASAN**',
+            state.enabled ? '🟢 **REMINDER ACTIVE**' : '⚪ **REMINDER DISABLED**',
         ].join('\n'));
 
-    for (let index = 0; index < active.length; index++) {
-        const ws = active[index];
+    for (const ws of active) {
         const lines = [];
         for (const day of DAY_ORDER) {
             const ids = ws.schedule[String(day)] || [];
             if (!ids.length) continue;
-            lines.push('**' + dayShort[day] + ' · ' + dateForDay(day) + '**  ' + ids.map(id => '<@' + id + '>').join(', '));
+            lines.push('**' + dayShort[day] + ' · ' + dateForDay(day) + '** — '
+                + ids.map(id => '<@' + id + '>').join(', '));
         }
         if (!lines.length) lines.push('_Jadwal belum diatur._');
-        lines.push('');
-        lines.push(ws.forumUrl ? '[' + safe(ws.name, 90) + '](' + ws.forumUrl + ')' : '_Forum LunarPride belum diatur._');
+        lines.push(ws.forumUrl
+            ? '[' + safe(ws.name, 90) + '](' + ws.forumUrl + ')'
+            : '_Forum LunarPride belum diatur._');
 
         embed.addFields({
             name: String(ws.number).padStart(2, '0') + '  ·  ' + safe(ws.code, 24) + ' — ' + safe(ws.location, 70),
             value: lines.join('\n'),
-            inline: true,
+            inline: false,
         });
-
-        if (index % 2 === 1) {
-            embed.addFields({ name: '\u200b', value: '\u200b', inline: true });
-        }
-    }
-
-    if (active.length % 2 === 1) {
-        embed.addFields(
-            { name: '\u200b', value: '\u200b', inline: true },
-            { name: '\u200b', value: '\u200b', inline: true },
-        );
     }
 
     embed.addFields({
@@ -307,7 +297,7 @@ export async function publishSsrpSchedule(client, guild, actorId = null) {
     if (message) await message.edit(payload);
     else message = await channel.send(payload);
     state.scheduleMessageId = message.id;
-    state.scheduleDesignVersion = 6;
+    state.scheduleDesignVersion = 7;
     state.lastAnnouncementWeekKey = getSsrpWeekInfo().weekKey;
     await writeState(client, guild.id, state, actorId);
     return message;
@@ -1294,7 +1284,7 @@ export async function processSsrpAutomation(client) {
         try {
             let state = await readState(client, guild.id);
             // Re-render a previously published schedule once when the announcement layout changes.
-            if (state.scheduleMessageId && state.scheduleDesignVersion < 6) {
+            if (state.scheduleMessageId && state.scheduleDesignVersion < 7) {
                 await publishSsrpSchedule(client, guild).catch(error => logger.warn('[SSRP] Schedule design refresh failed: ' + error.message));
                 state = await readState(client, guild.id);
             }

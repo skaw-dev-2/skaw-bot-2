@@ -86,7 +86,7 @@ test('SSRP submission history is preserved beyond the old 1,000-record threshold
     assert.equal(state.submissions.at(-1).id, 'submission-1204');
 });
 
-test('weekly SSRP announcement is a single aligned two-column roster with business-name links', async () => {
+test('weekly SSRP announcement uses a responsive single-column roster with business-name links', async () => {
     const state = await getSsrpState({
         db: { get: async (_key, fallback) => fallback, set: async () => true },
     }, 'guild-test');
@@ -96,13 +96,10 @@ test('weekly SSRP announcement is a single aligned two-column roster with busine
     const fields = payloads[0].fields;
     assert.equal(payloads[0].title, 'JADWAL SSRP');
 
-    const workshopFields = fields.filter(field =>
-        field.name !== '\u200b' && field.name !== '__CATATAN PENTING__:');
-    const spacerFields = fields.filter(field => field.name === '\u200b');
-
+    const workshopFields = fields.filter(field => field.name !== '__CATATAN PENTING__:');
     assert.equal(workshopFields.length, 7);
-    assert.equal(spacerFields.length, 5, 'spacer cells keep every desktop row aligned in two columns');
-    assert.ok(workshopFields.every(field => field.inline === true));
+    assert.ok(workshopFields.every(field => field.inline === false), 'workshop sections must use full-width layout');
+    assert.ok(workshopFields.every(field => !field.name.includes('\\u200b')), 'no empty spacer fields');
     assert.ok(fields.at(-1).name === '__CATATAN PENTING__:');
     assert.ok(fields.at(-1).value.includes('Setiap pegawai workshop WAJIB SSRP sesuai jadwal yang sudah ditentukan.'));
     assert.ok(fields.at(-1).value.includes('WAJIB melapor ke Forum WS masing-masing'));

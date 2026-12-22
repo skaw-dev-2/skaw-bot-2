@@ -115,3 +115,15 @@ test('weekly SSRP announcement is a single aligned two-column roster with busine
     assert.ok(workshopFields.every(field => !field.value.includes('BUKA TOPIK FORUM')));
     assert.ok(fields.length <= 25, 'Discord embed field limit is respected');
 });
+
+test('important SSRP notes use neat aligned bullet dots instead of diamond markers', async () => {
+    const state = await getSsrpState({
+        db: { get: async (_key, fallback) => fallback, set: async () => true },
+    }, 'guild-test');
+    const embed = buildSsrpScheduleEmbeds(state)[0].toJSON();
+    const notes = embed.fields.at(-1);
+    const lines = notes.value.split('\\n');
+    assert.equal(lines.length, 5);
+    assert.ok(lines.every(line => line.startsWith('• ')));
+    assert.ok(!notes.value.includes('🔸'));
+});

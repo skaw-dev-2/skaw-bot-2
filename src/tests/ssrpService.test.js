@@ -122,7 +122,7 @@ test('important SSRP notes use neat aligned bullet dots instead of diamond marke
     }, 'guild-test');
     const embed = buildSsrpScheduleEmbeds(state)[0].toJSON();
     const notes = embed.fields.at(-1);
-    const lines = notes.value.split('\\n');
+    const lines = notes.value.split('\n');
     assert.equal(lines.length, 5);
     assert.ok(lines.every(line => line.startsWith('• ')));
     assert.ok(!notes.value.includes('🔸'));

@@ -543,6 +543,7 @@ test('startup automation reconciles a three-person WS 1 roster even without a st
         db: { get: async (_key, fallback) => fallback, set: async () => true },
     }, guildId);
     const workshop = initial.workshops[0];
+    for (const otherWorkshop of initial.workshops.slice(1)) otherWorkshop.active = false;
     const eugene = '683855432199962757';
     const kevin = '1523372605891936265';
     const donz = '33333333333333333';

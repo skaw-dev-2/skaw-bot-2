@@ -280,12 +280,13 @@ export function buildSsrpScheduleEmbeds(state) {
     }
 
     embed.addFields({
-        name: 'PENGUMUMAN PENTING',
+        name: '__CATATAN PENTING__:',
         value: [
-            '• Setiap mekanik wajib menyelesaikan SSRP sesuai jadwal workshop.',
-            '• Bukti SSRP wajib diperiksa **Owner Workshop atau Management Company** sebelum diunggah ke forum LunarPride.',
-            '• SSRP palsu atau laporan yang tidak sesuai prosedur dapat dikenakan **WARN**.',
-            '• Jadwal dapat berubah sewaktu-waktu berdasarkan keputusan Management.',
+            '🔸 Setiap pegawai workshop WAJIB SSRP sesuai jadwal yang sudah ditentukan.',
+            '🔸 Sebelum upload SSRP ke forum, WAJIB melapor ke Forum WS masing-masing untuk dicek kebenarannya.',
+            '🔸 Jangan asal upload! Jika SSRP tidak dikoreksi atau tidak sesuai, akan dikenakan **WARN.**',
+            '🔸 Jangan melakukan FAKE SSRP, SSRP wajib mengambil teks sesuai dari chatlog dan sesuai aktivitas RP.',
+            '🔸 Pastikan SSRP dibuat dengan benar dan mengikuti format roleplay yang berlaku.',
         ].join('\n'),
         inline: false,
     });
@@ -306,7 +307,7 @@ export async function publishSsrpSchedule(client, guild, actorId = null) {
     if (message) await message.edit(payload);
     else message = await channel.send(payload);
     state.scheduleMessageId = message.id;
-    state.scheduleDesignVersion = 4;
+    state.scheduleDesignVersion = 5;
     state.lastAnnouncementWeekKey = getSsrpWeekInfo().weekKey;
     await writeState(client, guild.id, state, actorId);
     return message;
@@ -1293,7 +1294,7 @@ export async function processSsrpAutomation(client) {
         try {
             let state = await readState(client, guild.id);
             // Re-render a previously published schedule once when the announcement layout changes.
-            if (state.scheduleMessageId && state.scheduleDesignVersion < 4) {
+            if (state.scheduleMessageId && state.scheduleDesignVersion < 5) {
                 await publishSsrpSchedule(client, guild).catch(error => logger.warn('[SSRP] Schedule design refresh failed: ' + error.message));
                 state = await readState(client, guild.id);
             }

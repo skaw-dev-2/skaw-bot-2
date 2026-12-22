@@ -103,7 +103,12 @@ test('weekly SSRP announcement is a single aligned two-column roster with busine
     assert.equal(workshopFields.length, 7);
     assert.equal(spacerFields.length, 5, 'spacer cells keep every desktop row aligned in two columns');
     assert.ok(workshopFields.every(field => field.inline === true));
-    assert.ok(fields.at(-1).name === 'PENGUMUMAN PENTING');
+    assert.ok(fields.at(-1).name === '__CATATAN PENTING__:');
+    assert.ok(fields.at(-1).value.includes('Setiap pegawai workshop WAJIB SSRP sesuai jadwal yang sudah ditentukan.'));
+    assert.ok(fields.at(-1).value.includes('WAJIB melapor ke Forum WS masing-masing'));
+    assert.ok(fields.at(-1).value.includes('akan dikenakan **WARN.**'));
+    assert.ok(fields.at(-1).value.includes('FAKE SSRP'));
+    assert.ok(fields.at(-1).value.includes('format roleplay yang berlaku.'));
     assert.ok(workshopFields.every(field =>
         field.value.includes('SEN · ') && field.value.includes('KAM · ') && field.value.includes('SAB · ')));
     assert.ok(workshopFields.some(field => field.value.includes('[StreetKing AutoWorks 1](')));

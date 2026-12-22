@@ -212,7 +212,7 @@ test('publishing ordinary SSRP text edits the legacy message and tracks addition
     assert.ok(sentPayloads.every(payload => typeof payload.content === 'string' && payload.embeds.length === 0));
     assert.deepEqual(messageIds, storedState.scheduleMessageIds);
     assert.equal(storedState.scheduleMessageId, legacyId);
-    assert.equal(storedState.scheduleDesignVersion, 13);
+    assert.equal(storedState.scheduleDesignVersion, 14);
 });
 
 
@@ -378,4 +378,154 @@ test('bulk member resync automatically places existing unscheduled eligible mech
     assert.equal(result.rosterChanged, true);
     assert.ok(updatedWorkshop.schedule['1'].includes(newMemberId));
     assert.ok(!buildSsrpScheduleMessages(storedState).join('\n\n').includes('Menunggu penempatan hari'));
+});
+
+
+test('concurrent SSRP publishes are serialized and do not create duplicate message parts', async () => {
+    const guildId = 'guild-publish-lock';
+    let storedState = null;
+    const channelMessages = new Map();
+    const sentPayloads = [];
+    let sendCount = 0;
+
+    const channel = {
+        isTextBased: () => true,
+        messages: {
+            fetch: async query => {
+                if (typeof query === 'string') return channelMessages.get(query) || null;
+                return new Map(channelMessages);
+            },
+        },
+        async send(payload) {
+            sendCount++;
+            await new Promise(resolve => setTimeout(resolve, 10));
+            sentPayloads.push(payload);
+            const id = String(42345678901234567 + sendCount);
+            const message = {
+                id,
+                author: { id: '99999999999999999', bot: true },
+                content: payload.content,
+                embeds: [],
+                async edit(next) {
+                    this.content = next.content;
+                    this.embeds = next.embeds;
+                    return this;
+                },
+                async delete() {
+                    channelMessages.delete(this.id);
+                },
+            };
+            channelMessages.set(id, message);
+            return message;
+        },
+    };
+    const client = {
+        user: { id: '99999999999999999' },
+        db: {
+            get: async (_key, fallback) => storedState || fallback,
+            set: async (_key, value) => {
+                storedState = JSON.parse(JSON.stringify(value));
+                return true;
+            },
+        },
+    };
+    const guild = {
+        id: guildId,
+        channels: { fetch: async () => channel },
+    };
+
+    const [first, second] = await Promise.all([
+        publishSsrpSchedule(client, guild),
+        publishSsrpSchedule(client, guild),
+    ]);
+
+    assert.equal(first.length, 2);
+    assert.deepEqual(second, first);
+    assert.equal(sendCount, 2, 'only the two expected schedule parts should be sent');
+    assert.equal(channelMessages.size, 2, 'the channel should contain exactly the two current schedule messages');
+    assert.deepEqual(storedState.scheduleMessageIds, first);
+});
+
+test('publishing SSRP removes orphaned bot schedule copies but preserves unrelated messages', async () => {
+    const legacyId = '12345678901234567';
+    const orphanHeaderId = '22345678901234567';
+    const orphanContinuationId = '32345678901234567';
+    const memberMessageId = '42345678901234567';
+    const channelMessages = new Map();
+    let storedState = null;
+    const deleted = [];
+
+    const makeMessage = (id, authorId, content, embeds = []) => ({
+        id,
+        author: { id: authorId, bot: authorId === '99999999999999999' },
+        content,
+        embeds,
+        async edit(payload) {
+            this.content = payload.content;
+            this.embeds = payload.embeds;
+            return this;
+        },
+        async delete() {
+            deleted.push(this.id);
+            channelMessages.delete(this.id);
+        },
+    });
+
+    channelMessages.set(legacyId, makeMessage(legacyId, '99999999999999999', 'old embed'));
+    channelMessages.set(orphanHeaderId, makeMessage(
+        orphanHeaderId,
+        '99999999999999999',
+        '**__JADWAL SSRP MINGGU INI__**\\nold duplicate'
+    ));
+    channelMessages.set(orphanContinuationId, makeMessage(
+        orphanContinuationId,
+        '99999999999999999',
+        '**__WORKSHOP 5 – Daerah Gracia__**\\nold duplicate continuation'
+    ));
+    channelMessages.set(memberMessageId, makeMessage(
+        memberMessageId,
+        '88888888888888888',
+        '**__WORKSHOP 5 – Daerah Gracia__**\\nmember message'
+    ));
+
+    const channel = {
+        isTextBased: () => true,
+        messages: {
+            fetch: async query => {
+                if (typeof query === 'string') return channelMessages.get(query) || null;
+                return new Map(channelMessages);
+            },
+        },
+        async send(payload) {
+            const id = '52345678901234567';
+            const message = makeMessage(id, '99999999999999999', payload.content, payload.embeds);
+            channelMessages.set(id, message);
+            return message;
+        },
+    };
+    const client = {
+        user: { id: '99999999999999999' },
+        db: {
+            get: async (_key, fallback) => storedState || {
+                ...fallback,
+                scheduleMessageId: legacyId,
+                scheduleMessageIds: [legacyId],
+            },
+            set: async (_key, value) => {
+                storedState = JSON.parse(JSON.stringify(value));
+                return true;
+            },
+        },
+    };
+    const guild = {
+        id: 'guild-cleanup',
+        channels: { fetch: async () => channel },
+    };
+
+    const ids = await publishSsrpSchedule(client, guild);
+
+    assert.equal(ids.length, 2);
+    assert.deepEqual(deleted.sort(), [orphanHeaderId, orphanContinuationId].sort());
+    assert.ok(channelMessages.has(memberMessageId), 'messages written by members must not be deleted');
+    assert.ok(ids.every(id => channelMessages.has(id)), 'the active schedule messages must remain');
 });

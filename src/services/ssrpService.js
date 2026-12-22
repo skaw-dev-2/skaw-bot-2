@@ -29,6 +29,7 @@ const DAY_ALIASES = Object.freeze({
 const DAY_ORDER = [1, 2, 3, 4, 5, 6, 0];
 const ID_RE = /^\d{17,20}$/;
 const locks = new Map();
+const publishLocks = new Map();
 const running = new Set();
 
 const SEED = [
@@ -336,7 +337,60 @@ export function buildSsrpScheduleMessages(state) {
     if (current) chunks.push(current);
     return chunks.length ? chunks : ['**__JADWAL SSRP MINGGU INI__**'];
 }
+async function withPublishLock(guildId, callback) {
+    const key = String(guildId);
+    const previous = publishLocks.get(key) || Promise.resolve();
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    const tail = previous.catch(() => {}).then(() => gate);
+    publishLocks.set(key, tail);
+    await previous.catch(() => {});
+    try { return await callback(); }
+    finally {
+        release();
+        if (publishLocks.get(key) === tail) publishLocks.delete(key);
+    }
+}
+
+function isSsrpScheduleMessage(message) {
+    const content = String(message?.content || '').trimStart();
+    const embedTitles = (message?.embeds || []).map(embed =>
+        String(embed?.title || '').trim().toUpperCase());
+    if (embedTitles.some(title => title === 'SSRP SCHEDULE' || title === 'JADWAL SSRP')) return true;
+
+    if (
+        content.startsWith('**__JADWAL SSRP MINGGU INI__**')
+        || content.startsWith('**JADWAL SSRP · MINGGU KE-')
+    ) return true;
+
+    if (/^\*\*__WORKSHOP\s+\d+\s*[–—-]/u.test(content)) return true;
+    if (/^#NOTE\s*:\s*Jadwal bisa berganti/i.test(content)) return true;
+    return false;
+}
+
+async function removeOrphanedSsrpScheduleMessages(channel, client, keepIds) {
+    const botId = validId(client?.user?.id || channel?.client?.user?.id);
+    if (!botId || !channel?.messages?.fetch) return 0;
+
+    const recent = await channel.messages.fetch({ limit: 100 }).catch(() => null);
+    if (!recent) return 0;
+    const messages = typeof recent.values === 'function'
+        ? [...recent.values()]
+        : Array.isArray(recent) ? recent : [];
+    let deleted = 0;
+
+    for (const message of messages) {
+        if (!message?.id || keepIds.has(String(message.id))) continue;
+        if (String(message.author?.id || '') !== botId) continue;
+        if (!isSsrpScheduleMessage(message)) continue;
+        await message.delete().then(() => { deleted++; }).catch(() => null);
+    }
+
+    return deleted;
+}
+
 export async function publishSsrpSchedule(client, guild, actorId = null) {
+    return withPublishLock(guild.id, async () => {
     const state = await readState(client, guild.id);
     const channel = await guild.channels.fetch(state.scheduleChannelId).catch(() => null);
     if (!channel?.isTextBased?.() || typeof channel.send !== 'function') {
@@ -385,10 +439,22 @@ export async function publishSsrpSchedule(client, guild, actorId = null) {
 
     state.scheduleMessageIds = messageIds;
     state.scheduleMessageId = messageIds[0] || null;
-    state.scheduleDesignVersion = 13;
+    state.scheduleDesignVersion = 14;
     state.lastAnnouncementWeekKey = getSsrpWeekInfo().weekKey;
     await writeState(client, guild.id, state, actorId);
+
+    // Remove orphaned copies left by previous concurrent publishes or older layouts.
+    // Only messages authored by this bot and matching an SSRP announcement signature
+    // are eligible; ordinary management/member messages are never touched.
+    const removedDuplicates = await removeOrphanedSsrpScheduleMessages(
+        channel, client, new Set(messageIds.map(String))
+    );
+    if (removedDuplicates > 0) {
+        logger.info('[SSRP] Removed ' + removedDuplicates + ' orphaned schedule message(s) in guild ' + guild.id + '.');
+    }
+
     return messageIds;
+    });
 }
 function addNeedsReview(ws, userId, reason) {
     for (const [day, ids] of Object.entries(ws.schedule)) {
@@ -1436,7 +1502,7 @@ export async function processSsrpAutomation(client) {
         try {
             let state = await readState(client, guild.id);
             // Refresh both roster membership and the public message after an SSRP update.
-            if (state.scheduleMessageId && state.scheduleDesignVersion < 13) {
+            if (state.scheduleMessageId && state.scheduleDesignVersion < 14) {
                 await syncSsrpMembers(client, guild).catch(error => logger.warn('[SSRP] Initial member sync failed: ' + error.message));
                 state = await readState(client, guild.id);
                 if (state.scheduleMessageId && state.scheduleDesignVersion < 12) {

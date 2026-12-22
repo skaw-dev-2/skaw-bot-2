@@ -81,7 +81,7 @@ function defaultState() {
             schedule: Object.fromEntries(Object.entries(item.schedule).map(([day, ids]) => [day, [...ids]])),
         })),
         submissions: [], reminderAttempts: {}, reminderHistory: [],
-        scheduleMessageId: null, lastAnnouncementWeekKey: null, lastMemberSyncAt: null,
+        scheduleMessageId: null, scheduleDesignVersion: 0, lastAnnouncementWeekKey: null, lastMemberSyncAt: null,
         updatedAt: now, updatedBy: null,
     };
 }
@@ -122,6 +122,7 @@ function normalizeState(raw) {
         reminderAttempts: raw.reminderAttempts && typeof raw.reminderAttempts === 'object' ? raw.reminderAttempts : {},
         reminderHistory: Array.isArray(raw.reminderHistory) ? raw.reminderHistory.slice(-2000) : [],
         scheduleMessageId: validId(raw.scheduleMessageId) || null,
+        scheduleDesignVersion: Math.max(0, Number(raw.scheduleDesignVersion) || 0),
         lastAnnouncementWeekKey: clean(raw.lastAnnouncementWeekKey, 20) || null,
         lastMemberSyncAt: Number(raw.lastMemberSyncAt) || null,
         updatedAt: raw.updatedAt || null, updatedBy: validId(raw.updatedBy) || null,
@@ -339,6 +340,7 @@ export async function publishSsrpSchedule(client, guild, actorId = null) {
     if (message) await message.edit(payload);
     else message = await channel.send(payload);
     state.scheduleMessageId = message.id;
+    state.scheduleDesignVersion = 2;
     state.lastAnnouncementWeekKey = getSsrpWeekInfo().weekKey;
     await writeState(client, guild.id, state, actorId);
     return message;
@@ -1324,6 +1326,11 @@ export async function processSsrpAutomation(client) {
         running.add(guild.id);
         try {
             let state = await readState(client, guild.id);
+            // Re-render a previously published schedule once when the announcement layout changes.
+            if (state.scheduleMessageId && state.scheduleDesignVersion < 2) {
+                await publishSsrpSchedule(client, guild).catch(error => logger.warn('[SSRP] Schedule design refresh failed: ' + error.message));
+                state = await readState(client, guild.id);
+            }
             if (!state.enabled) continue;
             totals.guilds++;
             // Send due reminders first so a full member sync cannot delay the 15:00/18:00/21:00 slots.

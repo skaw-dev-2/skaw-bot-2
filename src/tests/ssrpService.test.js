@@ -213,7 +213,7 @@ test('publishing ordinary SSRP text edits the legacy message and tracks addition
     assert.ok(sentPayloads.every(payload => typeof payload.content === 'string' && payload.embeds.length === 0));
     assert.deepEqual(messageIds, storedState.scheduleMessageIds);
     assert.equal(storedState.scheduleMessageId, legacyId);
-    assert.equal(storedState.scheduleDesignVersion, 16);
+    assert.equal(storedState.scheduleDesignVersion, 17);
 });
 
 

@@ -439,7 +439,7 @@ export async function publishSsrpSchedule(client, guild, actorId = null) {
 
     state.scheduleMessageIds = messageIds;
     state.scheduleMessageId = messageIds[0] || null;
-    state.scheduleDesignVersion = 16;
+    state.scheduleDesignVersion = 17;
     state.lastAnnouncementWeekKey = getSsrpWeekInfo().weekKey;
     await writeState(client, guild.id, state, actorId);
 
@@ -652,6 +652,7 @@ export async function syncSsrpMembers(client, guild, actorId = null, options = {
     const summary = await withLock(guild.id, async () => {
         const state = await readState(client, guild.id);
         const emptyRosterNotices = [];
+        const rebalancedWorkshops = [];
         let rosterChanged = false;
         for (const ws of state.workshops) {
             const previousMembers = [...ws.memberIds];
@@ -677,7 +678,10 @@ export async function syncSsrpMembers(client, guild, actorId = null, options = {
             const membershipChanged = previousMembers.length !== eligible.length
                 || previousMembers.some(id => !eligible.includes(id));
             if (membershipChanged || options.rebalance === true) {
-                if (rebalanceWorkshopSchedule(ws, eligible)) rosterChanged = true;
+                if (rebalanceWorkshopSchedule(ws, eligible)) {
+                    rosterChanged = true;
+                    rebalancedWorkshops.push(ws.code + ' — ' + ws.location + ' (' + eligible.length + ' pegawai)');
+                }
             }
             if (JSON.stringify(ws.schedule) !== previousSchedule) rosterChanged = true;
         }
@@ -689,9 +693,13 @@ export async function syncSsrpMembers(client, guild, actorId = null, options = {
             eligibleMembers: state.workshops.reduce((sum, ws) => sum + ws.memberIds.length, 0),
             needsReview: state.workshops.reduce((sum, ws) => sum + ws.needsReview.length, 0),
             emptyRosterNotices,
+            rebalancedWorkshops,
             rosterChanged,
         };
     });
+    if (summary.rebalancedWorkshops.length) {
+        logger.info('[SSRP] Roster schedule rebalanced: ' + summary.rebalancedWorkshops.join('; '));
+    }
     if (summary.rosterChanged) await refreshScheduleIfPublished(client, guild);
     for (const label of summary.emptyRosterNotices) {
         await managementNotice(guild, '⚠️ SSRP: **' + label + '** belum memiliki mekanik dengan seluruh role wajib (Company Staff, Mechanic Division, dan role workshop). Mohon Management meninjau roster.');
@@ -1560,11 +1568,11 @@ export async function processSsrpAutomation(client) {
         try {
             let state = await readState(client, guild.id);
             // Refresh both roster membership and the public message after an SSRP update.
-            if (state.scheduleMessageId && state.scheduleDesignVersion < 16) {
+            if (state.scheduleMessageId && state.scheduleDesignVersion < 17) {
                 await syncSsrpMembers(client, guild, null, { rebalance: true })
                     .catch(error => logger.warn('[SSRP] Initial roster rebalance failed: ' + error.message));
                 state = await readState(client, guild.id);
-                if (state.scheduleMessageId && state.scheduleDesignVersion < 16) {
+                if (state.scheduleMessageId && state.scheduleDesignVersion < 17) {
                     await publishSsrpSchedule(client, guild)
                         .catch(error => logger.warn('[SSRP] Schedule rebalance refresh failed: ' + error.message));
                     state = await readState(client, guild.id);

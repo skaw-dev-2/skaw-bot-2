@@ -439,7 +439,7 @@ export async function publishSsrpSchedule(client, guild, actorId = null) {
 
     state.scheduleMessageIds = messageIds;
     state.scheduleMessageId = messageIds[0] || null;
-    state.scheduleDesignVersion = 14;
+    state.scheduleDesignVersion = 15;
     state.lastAnnouncementWeekKey = getSsrpWeekInfo().weekKey;
     await writeState(client, guild.id, state, actorId);
 
@@ -468,43 +468,115 @@ function addNeedsReview(ws, userId, reason) {
 function clearNeedsReview(ws, userId) {
     ws.needsReview = ws.needsReview.filter(item => item.userId !== String(userId));
 }
+
+const SSRP_SCHEDULE_DAYS = ['1', '4', '6']; // Senin, Kamis, Sabtu
+
+export function buildSsrpScheduleForRoster(memberIds, currentSchedule = {}) {
+    const members = [...new Set((memberIds || []).map(validId).filter(Boolean))];
+    const next = { 1: [], 4: [], 6: [] };
+    if (!members.length) return next;
+
+    if (members.length === 1) {
+        for (const day of SSRP_SCHEDULE_DAYS) next[day] = [members[0]];
+        return next;
+    }
+
+    // For two mechanics, Monday is the shared day; Thursday and Saturday
+    // each keep one mechanic. Prefer the existing weekday owners for stability.
+    if (members.length === 2) {
+        const ordered = [];
+        for (const day of ['4', '6', '1']) {
+            for (const id of currentSchedule?.[day] || []) {
+                const value = String(id);
+                if (members.includes(value) && !ordered.includes(value)) ordered.push(value);
+            }
+        }
+        for (const id of members) if (!ordered.includes(id)) ordered.push(id);
+        const [first, second] = ordered;
+        next['1'] = [first, second];
+        next['4'] = [first];
+        next['6'] = [second];
+        return next;
+    }
+
+    // With three mechanics, assign one unique mechanic per day. Keep a mechanic
+    // on an existing exclusive day when possible; this preserves Thursday/Saturday
+    // owners and places the new third mechanic on the remaining day (often Monday).
+    const used = new Set();
+    for (const day of ['4', '6', '1']) {
+        const candidates = [...new Set((currentSchedule?.[day] || [])
+            .map(String).filter(id => members.includes(id)))];
+        if (candidates.length === 1 && !used.has(candidates[0])) {
+            next[day] = [candidates[0]];
+            used.add(candidates[0]);
+        }
+    }
+
+    const unassigned = members.filter(id => !used.has(id));
+    const emptyDays = SSRP_SCHEDULE_DAYS.filter(day => next[day].length === 0);
+    for (let index = 0; index < unassigned.length; index++) {
+        const id = unassigned[index];
+        if (emptyDays.length) {
+            const day = emptyDays.shift();
+            next[day] = [id];
+        } else {
+            // For more than three mechanics, distribute additional members
+            // to the currently lightest day in a deterministic order.
+            const day = SSRP_SCHEDULE_DAYS.reduce((best, candidate) =>
+                next[candidate].length < next[best].length ? candidate : best, SSRP_SCHEDULE_DAYS[0]);
+            next[day].push(id);
+        }
+    }
+    return next;
+}
+
+function rebalanceWorkshopSchedule(ws, eligibleMemberIds) {
+    const invalidAssignedIds = Object.values(ws.schedule || {}).flat()
+        .map(String).filter(id => !eligibleMemberIds.includes(id));
+    if (invalidAssignedIds.length || ws.needsReview.length) return false;
+
+    const next = buildSsrpScheduleForRoster(eligibleMemberIds, ws.schedule);
+    const current = Object.fromEntries(SSRP_SCHEDULE_DAYS.map(day => [
+        day, [...new Set((ws.schedule?.[day] || []).map(String))],
+    ]));
+    const normalized = Object.fromEntries(SSRP_SCHEDULE_DAYS.map(day => [day, next[day]]));
+    if (JSON.stringify(current) === JSON.stringify(normalized)) return false;
+
+    ws.schedule = normalized;
+    ws.scheduleManaged = true;
+    ws.updatedAt = new Date().toISOString();
+    return true;
+}
 export async function syncSsrpMemberInState(state, member) {
     let rosterChanged = false;
     for (const ws of state.workshops) {
         const eligible = ws.active && isEligibleSsrpMember(member, ws.roleId);
         const existed = ws.memberIds.includes(member.id);
         const assigned = Object.values(ws.schedule || {}).some(ids => ids.includes(member.id));
+        let workshopRosterChanged = false;
 
         if (eligible && !existed) {
             ws.memberIds.push(member.id);
-            rosterChanged = true;
-        }
-
-        // Any newly eligible mechanic without an existing day is assigned to Monday.
-        // For the first mechanic in a brand-new, unconfigured workshop, retain the
-        // standard Monday/Thursday/Saturday schedule.
-        if (eligible && !assigned) {
-            if (!ws.scheduleManaged && !Object.keys(ws.schedule || {}).length && ws.memberIds.length === 1) {
-                ws.schedule = { 1: [member.id], 4: [member.id], 6: [member.id] };
-            } else {
-                ws.schedule['1'] = [...new Set([...(ws.schedule['1'] || []), member.id])];
-            }
-            ws.scheduleManaged = true;
-            ws.updatedAt = new Date().toISOString();
-            rosterChanged = true;
+            workshopRosterChanged = true;
         }
 
         if (!eligible && (existed || assigned)) {
             if (existed) ws.memberIds = ws.memberIds.filter(id => id !== member.id);
-            rosterChanged = true;
+            workshopRosterChanged = true;
             addNeedsReview(ws, member.id, 'Role wajib tidak lagi lengkap atau anggota keluar dari workshop.');
         }
 
         if (eligible) {
             const previousReviewCount = ws.needsReview.length;
             clearNeedsReview(ws, member.id);
-            if (ws.needsReview.length !== previousReviewCount) rosterChanged = true;
+            if (ws.needsReview.length !== previousReviewCount) workshopRosterChanged = true;
         }
+
+        if (eligible && workshopRosterChanged && ws.needsReview.length === 0) {
+            workshopRosterChanged = rebalanceWorkshopSchedule(ws, ws.memberIds) || workshopRosterChanged;
+        }
+
+        if (workshopRosterChanged) rosterChanged = true;
     }
     return rosterChanged;
 }
@@ -572,7 +644,7 @@ export async function handleSsrpMemberLeave(member, client = member?.client) {
         return { skipped: 'error', error: error.message };
     }
 }
-export async function syncSsrpMembers(client, guild, actorId = null) {
+export async function syncSsrpMembers(client, guild, actorId = null, options = {}) {
     if (!client?.db || client.db.isDegraded?.()) {
         throw new Error('SSRP membutuhkan PostgreSQL aktif agar data jadwal dan riwayat tersimpan permanen.');
     }
@@ -594,33 +666,18 @@ export async function syncSsrpMembers(client, guild, actorId = null) {
             } else if (eligible.length > 0) {
                 ws.rosterEmptyNotifiedAt = null;
             }
-            // A newly added workshop with one eligible mechanic starts with that member
-            // assigned to the three standard SSRP days. Existing/manual schedules are never
-            // silently reallocated when a member joins or leaves.
-            if (!ws.scheduleManaged && eligible.length === 1 && !Object.keys(ws.schedule).length) {
-                ws.schedule = { 1: [eligible[0]], 4: [eligible[0]], 6: [eligible[0]] };
-                ws.scheduleManaged = true;
-                ws.updatedAt = new Date().toISOString();
-            } else if (!ws.scheduleManaged && eligible.length >= 2) {
-                ws.scheduleManaged = true;
-            }
-
-            // Automatically place eligible mechanics who have no day assignment yet
-            // on Monday. Existing assignments on other days are left untouched.
-            const assignedIds = new Set(Object.values(ws.schedule || {}).flat().map(String));
-            const unscheduledIds = eligible.filter(id => !assignedIds.has(String(id)));
-            if (unscheduledIds.length) {
-                ws.schedule['1'] = [...new Set([...(ws.schedule['1'] || []), ...unscheduledIds])];
-                ws.scheduleManaged = true;
-                ws.updatedAt = new Date().toISOString();
-            }
-
             const eligibleSet = new Set(eligible);
             for (const ids of Object.entries(ws.schedule)) {
                 for (const id of ids[1]) {
                     if (!eligibleSet.has(id)) addNeedsReview(ws, id, 'Penugasan perlu ditinjau: role Company Staff, Mechanic Division, atau role workshop tidak lengkap.');
                     else clearNeedsReview(ws, id);
                 }
+            }
+
+            const membershipChanged = previousMembers.length !== eligible.length
+                || previousMembers.some(id => !eligible.includes(id));
+            if ((membershipChanged || options.rebalance === true) && ws.needsReview.length === 0) {
+                if (rebalanceWorkshopSchedule(ws, eligible)) rosterChanged = true;
             }
             if (JSON.stringify(ws.schedule) !== previousSchedule) rosterChanged = true;
         }
@@ -1503,11 +1560,13 @@ export async function processSsrpAutomation(client) {
         try {
             let state = await readState(client, guild.id);
             // Refresh both roster membership and the public message after an SSRP update.
-            if (state.scheduleMessageId && state.scheduleDesignVersion < 14) {
-                await syncSsrpMembers(client, guild).catch(error => logger.warn('[SSRP] Initial member sync failed: ' + error.message));
+            if (state.scheduleMessageId && state.scheduleDesignVersion < 15) {
+                await syncSsrpMembers(client, guild, null, { rebalance: true })
+                    .catch(error => logger.warn('[SSRP] Initial roster rebalance failed: ' + error.message));
                 state = await readState(client, guild.id);
-                if (state.scheduleMessageId && state.scheduleDesignVersion < 14) {
-                    await publishSsrpSchedule(client, guild).catch(error => logger.warn('[SSRP] Schedule design refresh failed: ' + error.message));
+                if (state.scheduleMessageId && state.scheduleDesignVersion < 15) {
+                    await publishSsrpSchedule(client, guild)
+                        .catch(error => logger.warn('[SSRP] Schedule rebalance refresh failed: ' + error.message));
                     state = await readState(client, guild.id);
                 }
             }

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
     buildSsrpScheduleMessages,
+    buildSsrpScheduleForRoster,
     handleSsrpMemberUpdate,
     publishSsrpSchedule,
     getSsrpReminderMinutes,
@@ -212,7 +213,7 @@ test('publishing ordinary SSRP text edits the legacy message and tracks addition
     assert.ok(sentPayloads.every(payload => typeof payload.content === 'string' && payload.embeds.length === 0));
     assert.deepEqual(messageIds, storedState.scheduleMessageIds);
     assert.equal(storedState.scheduleMessageId, legacyId);
-    assert.equal(storedState.scheduleDesignVersion, 14);
+    assert.equal(storedState.scheduleDesignVersion, 15);
 });
 
 
@@ -223,6 +224,32 @@ function makeSsrpMember(userId, workshopRoleId, roleIds = []) {
         roles: { cache: new Set([...roleIds, '1564660065783390371', '1414623229288513586', workshopRoleId]) },
     };
 }
+
+
+
+test('SSRP day allocation follows the workshop headcount rule for one, two and three mechanics', () => {
+    const [first, second, third] = [
+        '11111111111111111',
+        '22222222222222222',
+        '33333333333333333',
+    ];
+
+    assert.deepEqual(buildSsrpScheduleForRoster([first], {}), {
+        1: [first], 4: [first], 6: [first],
+    });
+
+    assert.deepEqual(buildSsrpScheduleForRoster([first, second], {
+        1: [first, second], 4: [first], 6: [second],
+    }), {
+        1: [first, second], 4: [first], 6: [second],
+    });
+
+    assert.deepEqual(buildSsrpScheduleForRoster([first, second, third], {
+        1: [first, second, third], 4: [second], 6: [first],
+    }), {
+        1: [third], 4: [second], 6: [first],
+    });
+});
 
 test('a first eligible mechanic is automatically assigned standard SSRP days when no schedule exists', async () => {
     const state = await getSsrpState({
@@ -245,26 +272,26 @@ test('a first eligible mechanic is automatically assigned standard SSRP days whe
     assert.ok(workshop.memberIds.includes(memberId));
 });
 
-test('a new eligible mechanic is automatically added to Monday without changing existing assignments', async () => {
+test('a third eligible mechanic moves to the remaining SSRP day and leaves one person per day', async () => {
     const state = await getSsrpState({
         db: { get: async (_key, fallback) => fallback, set: async () => true },
-    }, 'guild-multi');
+    }, 'guild-three-mechanics');
     const workshop = state.workshops[0];
-    const existingSchedule = JSON.parse(JSON.stringify(workshop.schedule));
-    workshop.memberIds = [...new Set(Object.values(existingSchedule).flat())];
+    workshop.memberIds = [...new Set(Object.values(workshop.schedule).flat())];
     workshop.scheduleManaged = true;
 
-    const memberId = '12345678901234567';
-    const changed = await syncSsrpMemberInState(state, makeSsrpMember(memberId, workshop.roleId));
+    const newMechanicId = '12345678901234567';
+    const changed = await syncSsrpMemberInState(state, makeSsrpMember(newMechanicId, workshop.roleId));
     const announcement = buildSsrpScheduleMessages(state).join('\n\n');
-    const expectedSchedule = JSON.parse(JSON.stringify(existingSchedule));
-    expectedSchedule['1'] = [...new Set([...(expectedSchedule['1'] || []), memberId])];
 
     assert.equal(changed, true);
-    assert.deepEqual(workshop.schedule, expectedSchedule, 'existing assignments remain intact and new member is added to Monday');
-    assert.ok(workshop.memberIds.includes(memberId));
-    assert.ok(announcement.includes('**Desember Senin**:'));
-    assert.ok(announcement.includes('<@' + memberId + '>'));
+    assert.deepEqual(workshop.schedule, {
+        1: [newMechanicId],
+        4: ['683855432199962757'],
+        6: ['1523372605891936265'],
+    });
+    assert.ok(workshop.memberIds.includes(newMechanicId));
+    assert.ok(announcement.includes('**Desember Senin**: <@' + newMechanicId + '>'));
     assert.ok(!announcement.includes('Menunggu penempatan hari'));
 });
 
@@ -341,7 +368,7 @@ test('a completed role assignment automatically refreshes the published SSRP sch
 });
 
 
-test('bulk member resync automatically places existing unscheduled eligible mechanics on Monday', async () => {
+test('bulk member resync balances all SSRP days when a third workshop mechanic is added', async () => {
     const guildId = 'guild-bulk-resync';
     const state = await getSsrpState({
         db: { get: async (_key, fallback) => fallback, set: async () => true },
@@ -349,7 +376,7 @@ test('bulk member resync automatically places existing unscheduled eligible mech
     const workshop = state.workshops[0];
     const existingAssignedIds = [...new Set(Object.values(workshop.schedule).flat())];
     const newMemberId = '32345678901234567';
-    workshop.memberIds = [...existingAssignedIds, newMemberId];
+    workshop.memberIds = [...existingAssignedIds];
     workshop.scheduleManaged = true;
 
     let storedState = JSON.parse(JSON.stringify(state));
@@ -376,7 +403,11 @@ test('bulk member resync automatically places existing unscheduled eligible mech
     const updatedWorkshop = storedState.workshops.find(item => item.id === workshop.id);
 
     assert.equal(result.rosterChanged, true);
-    assert.ok(updatedWorkshop.schedule['1'].includes(newMemberId));
+    assert.deepEqual(updatedWorkshop.schedule, {
+        1: [newMemberId],
+        4: ['683855432199962757'],
+        6: ['1523372605891936265'],
+    });
     assert.ok(!buildSsrpScheduleMessages(storedState).join('\n\n').includes('Menunggu penempatan hari'));
 });
 

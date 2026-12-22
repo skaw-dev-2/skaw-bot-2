@@ -400,7 +400,7 @@ test('concurrent SSRP publishes are serialized and do not create duplicate messa
             sendCount++;
             await new Promise(resolve => setTimeout(resolve, 10));
             sentPayloads.push(payload);
-            const id = String(42345678901234567 + sendCount);
+            const id = '5234567890123456' + String(sendCount);
             const message = {
                 id,
                 author: { id: '99999999999999999', bot: true },

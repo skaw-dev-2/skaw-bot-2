@@ -1,0 +1,65 @@
+name: SKAW SSRP Tests
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'src/services/ssrpService.js'
+      - 'src/commands/Utility/ssrp.js'
+      - 'src/events/interactionCreate.js'
+      - 'src/events/messageCreate.js'
+      - 'src/events/guildMemberUpdate.js'
+      - 'src/events/guildMemberAdd.js'
+      - 'src/events/guildMemberRemove.js'
+      - 'src/app.js'
+      - 'src/tests/ssrpService.test.js'
+      - 'package.json'
+      - '.github/workflows/ssrp-tests.yml'
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'src/services/ssrpService.js'
+      - 'src/commands/Utility/ssrp.js'
+      - 'src/events/interactionCreate.js'
+      - 'src/events/messageCreate.js'
+      - 'src/events/guildMemberUpdate.js'
+      - 'src/events/guildMemberAdd.js'
+      - 'src/events/guildMemberRemove.js'
+      - 'src/app.js'
+      - 'src/tests/ssrpService.test.js'
+      - 'package.json'
+      - '.github/workflows/ssrp-tests.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  ssrp-tests:
+    name: SSRP syntax and logic tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Check JavaScript syntax
+        run: |
+          node --check src/services/ssrpService.js
+          node --check src/commands/Utility/ssrp.js
+          node --check src/events/interactionCreate.js
+          node --check src/events/messageCreate.js
+          node --check src/events/guildMemberUpdate.js
+          node --check src/events/guildMemberAdd.js
+          node --check src/events/guildMemberRemove.js
+          node --check src/app.js
+          node --check src/tests/ssrpService.test.js
+      - name: Run SSRP logic tests
+        run: npm run test:ssrp

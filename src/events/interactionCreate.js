@@ -21,6 +21,7 @@ import { ResponseCoordinator } from '../utils/responseCoordinator.js';
 import { enforceDefaultCommandPermissions } from '../utils/permissionGuard.js';
 import { handleEmployeeLogsComponent } from '../services/employeeLogsInteractionService.js';
 import { isMechanicDutyInteraction, handleMechanicDutyInteraction } from '../services/mechanicDutyService.js';
+import { isSsrpInteraction, handleSsrpInteraction } from '../services/ssrpService.js';
 import { handleAutoResponderInteraction } from '../services/autoResponderPanelService.js';
 import { handleRoleTemplateInteraction } from '../services/roleTemplatePanelService.js';
 import { handleMessageManagerInteraction, isMessageManagerInteraction } from '../commands/Utility/message.js';
@@ -65,6 +66,12 @@ export default {
       try {
         InteractionHelper.patchInteractionResponses(interaction);
         ResponseCoordinator.attach(interaction);
+
+        // SSRP panel and review controls remain functional after bot restarts.
+        if (isSsrpInteraction(interaction)) {
+          await handleSsrpInteraction(interaction, client);
+          return;
+        }
 
         // Mechanic Duty dismissal approval/rejection controls remain persistent after restarts.
         if (isMechanicDutyInteraction(interaction)) {

@@ -13,6 +13,7 @@ import { checkBirthdays } from './services/birthdayService.js';
 import { checkGiveaways } from './services/giveawayService.js';
 import { checkStaffAbsenceLifecycle } from './services/staffRequestService.js';
 import { processMechanicDutyMonitoring, sendManualMechanicDutyReminderSweep } from './services/mechanicDutyService.js';
+import { processSsrpAutomation } from './services/ssrpService.js';
 import { loadCommands, registerCommands as registerSlashCommands } from './handlers/loaders/commandLoader.js';
 import { runSafeTask, handleTaskError, ErrorCodes } from './utils/errorHandler.js';
 import { initializeMusic } from './services/music/riffySetup.js';
@@ -276,6 +277,7 @@ class SkawGroupBot extends Client {
     cron.schedule('*/15 * * * *', runSafeTask('counter_update', () => this.updateAllCounters()));
     cron.schedule('*/15 * * * *', runSafeTask('staff_absence_lifecycle', () => checkStaffAbsenceLifecycle(this)));
     cron.schedule('*/15 * * * *', runSafeTask('mechanic_duty_monitoring', () => processMechanicDutyMonitoring(this)));
+    cron.schedule('* * * * *', runSafeTask('ssrp_automation', () => processSsrpAutomation(this)));
   }
 
   async updateAllCounters() {

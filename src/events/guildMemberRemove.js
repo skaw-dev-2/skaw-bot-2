@@ -8,6 +8,7 @@ import { getGuildBirthdays, deleteBirthday } from '../utils/database.js';
 import { deleteUserLevelData } from '../services/leveling/leveling.js';
 import { logger } from '../utils/logger.js';
 import { handleMechanicDutyMemberLeave } from '../services/mechanicDutyService.js';
+import { handleSsrpMemberLeave } from '../services/ssrpService.js';
 
 export default {
   name: Events.GuildMemberRemove,
@@ -19,6 +20,7 @@ export default {
         await handleMechanicDutyMemberLeave(guild, user.id, member.client).catch(error => {
             logger.warn('[Mechanic Duty] Could not update leaver status:', error?.message || error);
         });
+        await handleSsrpMemberLeave(member, member.client);
         
         const welcomeConfig = await getWelcomeConfig(member.client, guild.id);
         

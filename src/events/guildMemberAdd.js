@@ -8,6 +8,7 @@ import { getServerCounters, updateCounter } from '../services/serverstatsService
 import { setBirthday as dbSetBirthday } from '../utils/database.js';
 import { logger } from '../utils/logger.js';
 import { applyUnverifiedRoleOnJoin } from '../services/skawVerificationService.js';
+import { handleSsrpMemberJoin } from '../services/ssrpService.js';
 
 export default {
   name: Events.GuildMemberAdd,
@@ -16,6 +17,7 @@ export default {
   async execute(member) {
     try {
         const { guild, user } = member;
+        await handleSsrpMemberJoin(member, member.client);
 
         // The dedicated SKAW registration flow owns access gating when enabled.
         // It runs before legacy welcome auto-roles and legacy auto-verify.

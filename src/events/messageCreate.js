@@ -21,6 +21,7 @@ import {
 import { handleAutoResponderMessage } from '../services/autoResponderPanelService.js';
 import { handleRoleTemplateMessage } from '../services/roleTemplatePanelService.js';
 import { handleMechanicDutyMessageCreate } from '../services/mechanicDutyService.js';
+import { handleSsrpMessageCreate } from '../services/ssrpService.js';
 
 const MESSAGE_XP_RATE_LIMIT_ATTEMPTS = 12;
 const MESSAGE_XP_RATE_LIMIT_WINDOW_MS = 10000;
@@ -32,6 +33,7 @@ export default {
       if (message.author.bot || !message.guild) return;
 
       await handleMechanicDutyMessageCreate(message, client);
+      await handleSsrpMessageCreate(message, client);
 
       logger.debug(`Message received from ${message.author.tag}: ${message.content}`);
 

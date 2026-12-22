@@ -581,7 +581,7 @@ test('startup automation reconciles a three-person WS 1 roster even without a st
     const updated = storedState.workshops.find(item => item.id === workshop.id);
 
     assert.equal(result.errors, 0);
-    assert.equal(storedState.rosterAllocationVersion, 2);
+    assert.equal(storedState.rosterAllocationVersion, 3);
     assert.deepEqual(updated.schedule, {
         1: [donz],
         4: [eugene],

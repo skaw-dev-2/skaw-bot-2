@@ -1578,7 +1578,7 @@ export async function handleSsrpInteraction(interaction, client = interaction.cl
 
 export async function processSsrpAutomation(client) {
     if (!client?.db || client.db.isDegraded?.()) return { skipped: 'database-unavailable' };
-    const totals = { guilds: 0, syncs: 0, published: 0, errors: 0 };
+    const totals = { guilds: 0, syncs: 0, published: 0, errors: 0, rosterReconciliations: 0, rebalancedWorkshops: [], workshopDiagnostics: [] };
     for (const guild of client.guilds.cache.values()) {
         if (running.has(guild.id)) continue;
         running.add(guild.id);
@@ -1587,10 +1587,13 @@ export async function processSsrpAutomation(client) {
 
             // Roster allocation has its own one-time migration marker. It must not
             // depend on the message design version, which publish updates separately.
-            if (state.rosterAllocationVersion < 2) {
+            if (state.rosterAllocationVersion < 3) {
                 const result = await syncSsrpMembers(client, guild, null, { rebalance: true });
+                totals.rosterReconciliations++;
+                totals.rebalancedWorkshops.push(...result.rebalancedWorkshops.map(name => guild.id + ':' + name));
+                totals.workshopDiagnostics.push(...result.workshopDiagnostics.map(item => ({ guildId: guild.id, ...item })));
                 state = await readState(client, guild.id);
-                state.rosterAllocationVersion = 2;
+                state.rosterAllocationVersion = 3;
                 await writeState(client, guild.id, state);
                 state = await readState(client, guild.id);
                 logger.info('[SSRP] Initial roster allocation reconciliation completed for guild '

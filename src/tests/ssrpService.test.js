@@ -533,6 +533,7 @@ test('bulk reconciliation removes invalid-role assignees from active schedule an
         6: [kevin],
     });
     assert.ok(updated.needsReview.some(item => item.userId === invalid));
+    assert.ok(result.workshopDiagnostics[0].incompleteWorkshopRoleMembers.some(item => item.name === invalid && item.missingRoles.includes('Company Staff | SKAW')));
 });
 
 
@@ -561,9 +562,26 @@ test('startup automation reconciles a three-person WS 1 roster even without a st
         [kevin, makeSsrpMember(kevin, workshop.roleId)],
         [donz, makeSsrpMember(donz, workshop.roleId)],
     ]);
+    const startupMessages = new Map();
+    const startupChannel = {
+        isTextBased: () => true,
+        messages: { fetch: async id => startupMessages.get(id) || null },
+        async send(payload) {
+            const id = '7234567890123456' + String(startupMessages.size + 1);
+            const message = {
+                id, content: payload.content, embeds: [],
+                author: { id: '99999999999999999', bot: true },
+                async edit(next) { this.content = next.content; this.embeds = next.embeds; return this; },
+                async delete() { startupMessages.delete(this.id); },
+            };
+            startupMessages.set(id, message);
+            return message;
+        },
+    };
     const guild = {
         id: guildId,
         members: { fetch: async () => members },
+        channels: { fetch: async () => startupChannel },
     };
     const client = {
         db: {
@@ -581,7 +599,9 @@ test('startup automation reconciles a three-person WS 1 roster even without a st
     const updated = storedState.workshops.find(item => item.id === workshop.id);
 
     assert.equal(result.errors, 0);
-    assert.equal(storedState.rosterAllocationVersion, 3);
+    assert.equal(storedState.rosterAllocationVersion, 4);
+    assert.ok(storedState.scheduleMessageIds.length > 0);
+    assert.ok(startupMessages.size > 0);
     assert.deepEqual(updated.schedule, {
         1: [donz],
         4: [eugene],

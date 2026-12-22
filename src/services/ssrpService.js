@@ -54,6 +54,14 @@ function hasRole(member, roleId) {
     return Boolean(member?.roles?.cache?.has?.(roleId)
         || (Array.isArray(member?.roles) && member.roles.includes(roleId)));
 }
+function missingSsrpRoleLabels(member, workshopRoleId) {
+    const missing = [];
+    if (!hasRole(member, SSRP.companyStaffRoleId)) missing.push('Company Staff | SKAW');
+    if (!hasRole(member, SSRP.mechanicRoleId)) missing.push('Mechanic Division | SKAW');
+    if (!hasRole(member, String(workshopRoleId || ''))) missing.push('Role Workshop');
+    return missing;
+}
+
 export function isEligibleSsrpMember(member, workshopRoleId) {
     return Boolean(member && !member.user?.bot
         && hasRole(member, SSRP.companyStaffRoleId)
@@ -689,9 +697,22 @@ export async function syncSsrpMembers(client, guild, actorId = null, options = {
                 }
             }
             if (JSON.stringify(ws.schedule) !== previousSchedule) rosterChanged = true;
+            const workshopRoleMembers = [...members.values()].filter(member =>
+                !member.user?.bot && hasRole(member, ws.roleId));
             workshopDiagnostics.push({
                 workshop: ws.code,
                 eligibleMembers: eligible.length,
+                eligibleNames: eligible.map(id => {
+                    const member = members.get(id);
+                    return member?.displayName || member?.user?.globalName
+                        || member?.user?.username || id;
+                }),
+                incompleteWorkshopRoleMembers: workshopRoleMembers
+                    .filter(member => !isEligibleSsrpMember(member, ws.roleId))
+                    .map(member => ({
+                        name: member.displayName || member.user?.globalName || member.user?.username || member.id,
+                        missingRoles: missingSsrpRoleLabels(member, ws.roleId),
+                    })),
                 before: beforeCounts,
                 after: {
                     monday: (ws.schedule?.['1'] || []).length,
@@ -717,7 +738,7 @@ export async function syncSsrpMembers(client, guild, actorId = null, options = {
     if (summary.rebalancedWorkshops.length) {
         logger.info('[SSRP] Roster schedule rebalanced: ' + summary.rebalancedWorkshops.join('; '));
     }
-    if (summary.rosterChanged) await refreshScheduleIfPublished(client, guild);
+    if (summary.rosterChanged && options.suppressPublish !== true) await refreshScheduleIfPublished(client, guild);
     for (const label of summary.emptyRosterNotices) {
         await managementNotice(guild, '⚠️ SSRP: **' + label + '** belum memiliki mekanik dengan seluruh role wajib (Company Staff, Mechanic Division, dan role workshop). Mohon Management meninjau roster.');
     }
@@ -1587,13 +1608,14 @@ export async function processSsrpAutomation(client) {
 
             // Roster allocation has its own one-time migration marker. It must not
             // depend on the message design version, which publish updates separately.
-            if (state.rosterAllocationVersion < 3) {
-                const result = await syncSsrpMembers(client, guild, null, { rebalance: true });
+            if (state.rosterAllocationVersion < 4) {
+                const result = await syncSsrpMembers(client, guild, null, { rebalance: true, suppressPublish: true });
+                await publishSsrpSchedule(client, guild);
                 totals.rosterReconciliations++;
                 totals.rebalancedWorkshops.push(...result.rebalancedWorkshops.map(name => guild.id + ':' + name));
                 totals.workshopDiagnostics.push(...result.workshopDiagnostics.map(item => ({ guildId: guild.id, ...item })));
                 state = await readState(client, guild.id);
-                state.rosterAllocationVersion = 3;
+                state.rosterAllocationVersion = 4;
                 await writeState(client, guild.id, state);
                 state = await readState(client, guild.id);
                 logger.info('[SSRP] Initial roster allocation reconciliation completed for guild '

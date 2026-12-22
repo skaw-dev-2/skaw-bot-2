@@ -220,8 +220,6 @@ export function buildSsrpScheduleEmbeds(state) {
     const active = state.workshops.filter(item => item.active).sort((a, b) => a.number - b.number);
     const totalAssignments = active.reduce((sum, ws) =>
         sum + Object.values(ws.schedule || {}).reduce((count, ids) => count + (Array.isArray(ids) ? ids.length : 0), 0), 0);
-    const scheduledDays = DAY_ORDER.filter(day =>
-        active.some(ws => (ws.schedule[String(day)] || []).length > 0));
     const shortMonths = {
         Januari: 'JAN', Februari: 'FEB', Maret: 'MAR', April: 'APR',
         Mei: 'MEI', Juni: 'JUN', Juli: 'JUL', Agustus: 'AGU',
@@ -234,98 +232,66 @@ export function buildSsrpScheduleEmbeds(state) {
     };
     const dayShort = { 0: 'MIN', 1: 'SEN', 2: 'SEL', 3: 'RAB', 4: 'KAM', 5: 'JUM', 6: 'SAB' };
 
-    const header = new EmbedBuilder()
+    // One embed keeps the whole announcement visually consistent. Two workshop
+    // fields plus an invisible third field form aligned desktop rows.
+    const embed = new EmbedBuilder()
         .setColor(SSRP.color)
         .setAuthor({ name: 'SKAW GROUP  /  MECHANIC DIVISION' })
-        .setTitle('SSRP SCHEDULE')
+        .setTitle('JADWAL SSRP')
         .setDescription([
-            '**WEEK ' + String(week.weekOfMonth).padStart(2, '0') + '  ·  ' + week.monthName.toLocaleUpperCase('id-ID') + ' ' + week.year + '**',
-            week.startLabel.toUpperCase() + '  —  ' + week.endLabel.toUpperCase(),
+            '**MINGGU KE-' + week.weekOfMonth + '  ·  ' + week.monthName.toLocaleUpperCase('id-ID') + ' ' + week.year + '**',
+            '**' + week.startLabel.toUpperCase() + '  —  ' + week.endLabel.toUpperCase() + '**',
             '',
-            'Jadwal resmi pelaksanaan **Screenshot Roleplay (SSRP)** seluruh workshop SKAW Group.',
-        ].join('\n'))
-        .addFields(
-            {
-                name: '📅  HARI PELAKSANAAN',
-                value: scheduledDays.length
-                    ? scheduledDays.map(day => '**' + DAYS[day].toUpperCase() + '**  ·  ' + dateForDay(day)).join('\n')
-                    : 'Belum ada jadwal yang diatur.',
-                inline: false,
-            },
-            {
-                name: '🏁  WORKSHOP & PENUGASAN',
-                value: '**' + String(active.length).padStart(2, '0') + '** workshop aktif\n**' + String(totalAssignments).padStart(2, '0') + '** slot penugasan',
-                inline: true,
-            },
-            {
-                name: '⚙️  AUTOMATION STATUS',
-                value: state.enabled ? '🟢 **ACTIVE**\nReminder terjadwal aktif' : '⚪ **DISABLED**\nReminder sedang nonaktif',
-                inline: true,
-            },
-        )
-        .setFooter({ text: 'SKAW GROUP  •  OFFICIAL WEEKLY ROSTER' })
-        .setTimestamp(new Date());
+            'Jadwal resmi Screenshot Roleplay untuk seluruh workshop SKAW Group.',
+            '',
+            '**' + String(active.length).padStart(2, '0') + ' WORKSHOP AKTIF**'
+                + '   ·   **' + String(totalAssignments).padStart(2, '0') + ' PENUGASAN**'
+                + '   ·   ' + (state.enabled ? '🟢 **REMINDER ACTIVE**' : '⚪ **REMINDER DISABLED**'),
+        ].join('\n'));
 
-    const rosterEmbeds = [];
-    const groupSize = 4;
-    for (let index = 0; index < active.length; index += groupSize) {
-        const group = active.slice(index, index + groupSize);
-        const groupNumber = String(Math.floor(index / groupSize) + 1).padStart(2, '0');
-        const groupTotal = String(Math.ceil(active.length / groupSize)).padStart(2, '0');
-        const roster = new EmbedBuilder()
-            .setColor(SSRP.color)
-            .setAuthor({ name: 'SSRP  /  WORKSHOP ROSTER' })
-            .setTitle('WORKSHOP LINE-UP  ·  ' + groupNumber + ' / ' + groupTotal)
-            .setDescription('Penugasan mekanik berdasarkan workshop.')
-            .setFooter({ text: 'WEEK ' + String(week.weekOfMonth).padStart(2, '0') + '  •  ' + week.monthName.toUpperCase() + ' ' + week.year });
-
-        for (const ws of group) {
-            const dayLines = [];
-            for (const day of DAY_ORDER) {
-                const ids = ws.schedule[String(day)] || [];
-                if (!ids.length) continue;
-                dayLines.push('`' + dayShort[day] + '  ·  ' + dateForDay(day) + '`  ' + ids.map(id => '<@' + id + '>').join('  ·  '));
-            }
-            if (!dayLines.length) dayLines.push('_Jadwal belum diatur._');
-            dayLines.push(ws.forumUrl ? '[↗  BUKA TOPIK FORUM](' + ws.forumUrl + ')' : '_Topik forum belum diatur._');
-            roster.addFields({
-                name: String(ws.number).padStart(2, '0') + '  /  ' + safe(ws.code, 24) + ' — ' + safe(ws.location, 70),
-                value: dayLines.join('\n'),
-                inline: false,
-            });
+    for (let index = 0; index < active.length; index++) {
+        const ws = active[index];
+        const lines = [];
+        for (const day of DAY_ORDER) {
+            const ids = ws.schedule[String(day)] || [];
+            if (!ids.length) continue;
+            lines.push('**' + dayShort[day] + ' · ' + dateForDay(day) + '**  ' + ids.map(id => '<@' + id + '>').join(', '));
         }
-        rosterEmbeds.push(roster);
+        if (!lines.length) lines.push('_Jadwal belum diatur._');
+        lines.push('');
+        lines.push(ws.forumUrl ? '[' + safe(ws.name, 90) + '](' + ws.forumUrl + ')' : '_Forum LunarPride belum diatur._');
+
+        embed.addFields({
+            name: String(ws.number).padStart(2, '0') + '  ·  ' + safe(ws.code, 24) + ' — ' + safe(ws.location, 70),
+            value: lines.join('\n'),
+            inline: true,
+        });
+
+        if (index % 2 === 1) {
+            embed.addFields({ name: '\u200b', value: '\u200b', inline: true });
+        }
     }
 
-    const notes = new EmbedBuilder()
-        .setColor(0x28364A)
-        .setAuthor({ name: 'SKAW GROUP  /  MECHANIC DIVISION' })
-        .setTitle('IMPORTANT  ·  SSRP GUIDELINES')
-        .addFields(
-            {
-                name: '01  /  PELAKSANAAN',
-                value: 'Setiap mekanik wajib menyelesaikan SSRP sesuai hari dan penugasan workshop yang tercantum.',
-                inline: false,
-            },
-            {
-                name: '02  /  VERIFIKASI',
-                value: 'Bukti SSRP wajib diperiksa oleh **General Workshop** sebelum laporan diunggah ke forum LunarPride.',
-                inline: false,
-            },
-            {
-                name: '03  /  INTEGRITAS',
-                value: 'SSRP palsu atau laporan yang tidak sesuai prosedur dilarang dan dapat dikenakan **WARN**.',
-                inline: false,
-            },
-            {
-                name: '04  /  PERUBAHAN JADWAL',
-                value: 'Jadwal dapat diperbarui sewaktu-waktu berdasarkan keputusan Management Company.',
-                inline: false,
-            },
-        )
-        .setFooter({ text: 'PLEASE FOLLOW THE SCHEDULE  •  SKAW GROUP' });
+    if (active.length % 2 === 1) {
+        embed.addFields(
+            { name: '\u200b', value: '\u200b', inline: true },
+            { name: '\u200b', value: '\u200b', inline: true },
+        );
+    }
 
-    return [header, ...rosterEmbeds, notes];
+    embed.addFields({
+        name: 'PENGUMUMAN PENTING',
+        value: [
+            '• Setiap mekanik wajib menyelesaikan SSRP sesuai jadwal workshop.',
+            '• Bukti SSRP wajib diperiksa **Owner Workshop atau Management Company** sebelum diunggah ke forum LunarPride.',
+            '• SSRP palsu atau laporan yang tidak sesuai prosedur dapat dikenakan **WARN**.',
+            '• Jadwal dapat berubah sewaktu-waktu berdasarkan keputusan Management.',
+        ].join('\n'),
+        inline: false,
+    });
+
+    embed.setFooter({ text: 'SKAW GROUP  •  OFFICIAL SSRP SCHEDULE' }).setTimestamp(new Date());
+    return [embed];
 }
 export async function publishSsrpSchedule(client, guild, actorId = null) {
     const state = await readState(client, guild.id);
@@ -340,7 +306,7 @@ export async function publishSsrpSchedule(client, guild, actorId = null) {
     if (message) await message.edit(payload);
     else message = await channel.send(payload);
     state.scheduleMessageId = message.id;
-    state.scheduleDesignVersion = 3;
+    state.scheduleDesignVersion = 4;
     state.lastAnnouncementWeekKey = getSsrpWeekInfo().weekKey;
     await writeState(client, guild.id, state, actorId);
     return message;
@@ -1327,7 +1293,7 @@ export async function processSsrpAutomation(client) {
         try {
             let state = await readState(client, guild.id);
             // Re-render a previously published schedule once when the announcement layout changes.
-            if (state.scheduleMessageId && state.scheduleDesignVersion < 3) {
+            if (state.scheduleMessageId && state.scheduleDesignVersion < 4) {
                 await publishSsrpSchedule(client, guild).catch(error => logger.warn('[SSRP] Schedule design refresh failed: ' + error.message));
                 state = await readState(client, guild.id);
             }

@@ -960,6 +960,35 @@ async function refreshScheduleIfPublished(client, guild) {
     const state = await readState(client, guild.id);
     if (state.scheduleMessageId) await publishSsrpSchedule(client, guild).catch(error => logger.warn('[SSRP] Schedule refresh failed: ' + error.message));
 }
+
+async function validateSsrpActivation(guild, state) {
+    const scheduleChannel = await guild.channels.fetch(state.scheduleChannelId).catch(() => null);
+    if (!scheduleChannel?.isTextBased?.() || typeof scheduleChannel.send !== 'function') {
+        throw new Error('Channel #ssrp-schedule tidak ditemukan atau bot tidak dapat mengirim pesan ke sana.');
+    }
+    const forum = await guild.channels.fetch(state.forumChannelId).catch(() => null);
+    if (!forum || forum.type !== ChannelType.GuildForum) {
+        throw new Error('Channel #mechanic-ssrp tidak ditemukan atau bukan Forum Channel.');
+    }
+    const missing = [];
+    for (const ws of state.workshops.filter(item => item.active)) {
+        if (!ws.threadId) {
+            missing.push(ws.code + ' (belum dipetakan)');
+            continue;
+        }
+        const thread = await guild.channels.fetch(ws.threadId).catch(() => null);
+        if (!isForumThread(thread)) {
+            missing.push(ws.code + ' (thread tidak valid / bukan di #mechanic-ssrp)');
+            continue;
+        }
+        if (!await guild.roles.fetch(ws.roleId).catch(() => null)) {
+            missing.push(ws.code + ' (role workshop tidak ditemukan)');
+        }
+    }
+    if (missing.length) {
+        throw new Error('Konfigurasi belum lengkap. Periksa: ' + missing.join(', ') + '. Gunakan Forum Mapping dan Workshop Management.');
+    }
+}
 function buildMonitoringEmbed(state) {
     const week = getSsrpWeekInfo();
     const lines = [];
@@ -1138,18 +1167,30 @@ export async function handleSsrpInteraction(interaction, client = interaction.cl
             if (action === 'toggle') {
                 await interaction.deferUpdate();
                 const state = await readState(client, interaction.guildId);
-                if (!state.enabled) {
-                    const missing = state.workshops.filter(ws => ws.active && !ws.threadId);
-                    if (missing.length) throw new Error('Hubungkan post forum terlebih dahulu: ' + missing.map(ws => ws.code).join(', ') + '. Gunakan Forum Mapping → Auto Map atau Hubungkan Forum Post.');
+                const enabling = !state.enabled;
+                if (enabling) {
+                    await validateSsrpActivation(interaction.guild, state);
                     await syncSsrpMembers(client, interaction.guild, interaction.user.id);
                 }
                 await withLock(interaction.guildId, async () => {
                     const latest = await readState(client, interaction.guildId);
-                    latest.enabled = !latest.enabled;
+                    latest.enabled = enabling;
                     await writeState(client, interaction.guildId, latest, interaction.user.id);
                 });
+                try {
+                    await publishSsrpSchedule(client, interaction.guild, interaction.user.id);
+                } catch (error) {
+                    if (enabling) {
+                        await withLock(interaction.guildId, async () => {
+                            const latest = await readState(client, interaction.guildId);
+                            latest.enabled = false;
+                            await writeState(client, interaction.guildId, latest, interaction.user.id);
+                        });
+                        throw new Error('Aktivasi SSRP dibatalkan karena jadwal tidak berhasil diterbitkan: ' + clean(error?.message || error, 240));
+                    }
+                    throw error;
+                }
                 const latest = await readState(client, interaction.guildId);
-                await publishSsrpSchedule(client, interaction.guild, interaction.user.id);
                 return interaction.editReply({ embeds: [homeEmbed(latest)], components: homeComponents(latest), allowedMentions: { parse: [] } });
             }
         }

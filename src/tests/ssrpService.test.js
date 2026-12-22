@@ -97,7 +97,7 @@ test('weekly SSRP announcement is a single aligned two-column roster with busine
     assert.equal(payloads[0].title, 'JADWAL SSRP');
 
     const workshopFields = fields.filter(field =>
-        field.name !== '\u200b' && field.name !== 'PENGUMUMAN PENTING');
+        field.name !== '\u200b' && field.name !== '__CATATAN PENTING__:');
     const spacerFields = fields.filter(field => field.name === '\u200b');
 
     assert.equal(workshopFields.length, 7);

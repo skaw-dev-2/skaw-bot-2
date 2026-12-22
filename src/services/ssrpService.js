@@ -214,34 +214,117 @@ function dateForWeekday(week, weekday) {
 function formatDayDate(date) {
     return new Intl.DateTimeFormat('id-ID', { timeZone: 'UTC', day: 'numeric', month: 'long' }).format(date);
 }
-function buildScheduleEmbed(state) {
+export function buildSsrpScheduleEmbeds(state) {
     const week = getSsrpWeekInfo();
-    const lines = [
-        '**MINGGU KE-' + week.weekOfMonth + ' ' + week.monthName.toLocaleUpperCase('id-ID') + ' ' + week.year + '**',
-        'Periode: ' + week.startLabel + ' – ' + week.endLabel,
-        '', '**DAFTAR JADWAL WORKSHOP**', '',
-    ];
     const active = state.workshops.filter(item => item.active).sort((a, b) => a.number - b.number);
-    for (const ws of active) {
-        lines.push('**' + safe(ws.code, 30) + ' — ' + safe(ws.location, 60) + '**');
-        for (const day of DAY_ORDER) {
-            const ids = ws.schedule[String(day)] || [];
-            if (ids.length) lines.push('• ' + DAYS[day] + ' · ' + formatDayDate(dateForWeekday(week, day)) + ' — ' + ids.map(id => '<@' + id + '>').join(', '));
+    const totalAssignments = active.reduce((sum, ws) =>
+        sum + Object.values(ws.schedule || {}).reduce((count, ids) => count + (Array.isArray(ids) ? ids.length : 0), 0), 0);
+    const scheduledDays = DAY_ORDER.filter(day =>
+        active.some(ws => (ws.schedule[String(day)] || []).length > 0));
+    const shortMonths = {
+        Januari: 'JAN', Februari: 'FEB', Maret: 'MAR', April: 'APR',
+        Mei: 'MEI', Juni: 'JUN', Juli: 'JUL', Agustus: 'AGU',
+        September: 'SEP', Oktober: 'OKT', November: 'NOV', Desember: 'DES',
+    };
+    const monthShort = shortMonths[week.monthName] || week.monthName.slice(0, 3).toUpperCase();
+    const dateForDay = day => {
+        const date = dateForWeekday(week, day);
+        return String(date.getUTCDate()).padStart(2, '0') + ' ' + monthShort;
+    };
+    const dayShort = { 0: 'MIN', 1: 'SEN', 2: 'SEL', 3: 'RAB', 4: 'KAM', 5: 'JUM', 6: 'SAB' };
+
+    const header = new EmbedBuilder()
+        .setColor(SSRP.color)
+        .setAuthor({ name: 'SKAW GROUP  /  MECHANIC DIVISION' })
+        .setTitle('SSRP SCHEDULE')
+        .setDescription([
+            '**WEEK ' + String(week.weekOfMonth).padStart(2, '0') + '  ·  ' + week.monthName.toLocaleUpperCase('id-ID') + ' ' + week.year + '**',
+            week.startLabel.toUpperCase() + '  —  ' + week.endLabel.toUpperCase(),
+            '',
+            'Jadwal resmi pelaksanaan **Screenshot Roleplay (SSRP)** seluruh workshop SKAW Group.',
+        ].join('\n'))
+        .addFields(
+            {
+                name: '📅  HARI PELAKSANAAN',
+                value: scheduledDays.length
+                    ? scheduledDays.map(day => '**' + DAYS[day].toUpperCase() + '**  ·  ' + dateForDay(day)).join('\n')
+                    : 'Belum ada jadwal yang diatur.',
+                inline: false,
+            },
+            {
+                name: '🏁  WORKSHOP & PENUGASAN',
+                value: '**' + String(active.length).padStart(2, '0') + '** workshop aktif\n**' + String(totalAssignments).padStart(2, '0') + '** slot penugasan',
+                inline: true,
+            },
+            {
+                name: '⚙️  AUTOMATION STATUS',
+                value: state.enabled ? '🟢 **ACTIVE**\nReminder terjadwal aktif' : '⚪ **DISABLED**\nReminder sedang nonaktif',
+                inline: true,
+            },
+        )
+        .setFooter({ text: 'SKAW GROUP  •  OFFICIAL WEEKLY ROSTER' })
+        .setTimestamp(new Date());
+
+    const rosterEmbeds = [];
+    const groupSize = 4;
+    for (let index = 0; index < active.length; index += groupSize) {
+        const group = active.slice(index, index + groupSize);
+        const groupNumber = String(Math.floor(index / groupSize) + 1).padStart(2, '0');
+        const groupTotal = String(Math.ceil(active.length / groupSize)).padStart(2, '0');
+        const roster = new EmbedBuilder()
+            .setColor(SSRP.color)
+            .setAuthor({ name: 'SSRP  /  WORKSHOP ROSTER' })
+            .setTitle('WORKSHOP LINE-UP  ·  ' + groupNumber + ' / ' + groupTotal)
+            .setDescription('Penugasan mekanik berdasarkan workshop.')
+            .setFooter({ text: 'WEEK ' + String(week.weekOfMonth).padStart(2, '0') + '  •  ' + week.monthName.toUpperCase() + ' ' + week.year });
+
+        for (const ws of group) {
+            const dayLines = [];
+            for (const day of DAY_ORDER) {
+                const ids = ws.schedule[String(day)] || [];
+                if (!ids.length) continue;
+                dayLines.push('`' + dayShort[day] + '  ·  ' + dateForDay(day) + '`  ' + ids.map(id => '<@' + id + '>').join('  ·  '));
+            }
+            if (!dayLines.length) dayLines.push('_Jadwal belum diatur._');
+            dayLines.push(ws.forumUrl ? '[↗  BUKA TOPIK FORUM](' + ws.forumUrl + ')' : '_Topik forum belum diatur._');
+            roster.addFields({
+                name: String(ws.number).padStart(2, '0') + '  /  ' + safe(ws.code, 24) + ' — ' + safe(ws.location, 70),
+                value: dayLines.join('\n'),
+                inline: false,
+            });
         }
-        if (!Object.keys(ws.schedule).length) lines.push('• Jadwal belum diatur.');
-        lines.push(ws.forumUrl ? '[Forum LunarPride: ' + safe(ws.name, 70) + '](' + ws.forumUrl + ')' : 'Forum LunarPride: belum diatur.');
-        lines.push('');
+        rosterEmbeds.push(roster);
     }
-    lines.push('**IMPORTANT ANNOUNCEMENT**');
-    lines.push('• Setiap mekanik wajib melaksanakan SSRP sesuai jadwal yang ditentukan.');
-    lines.push('• Laporan harus diperiksa Owner Workshop atau Management Company sebelum diunggah ke forum LunarPride.');
-    lines.push('• Dilarang melakukan SSRP palsu. Pelanggaran dapat dikenakan WARN.');
-    lines.push('• Jadwal dapat berubah sewaktu-waktu sesuai keputusan Management.');
-    const embed = new EmbedBuilder().setColor(SSRP.color).setTitle('JADWAL SSRP')
-        .setDescription(lines.join('\n').slice(0, 4000))
-        .setFooter({ text: 'SKAW GROUP · MECHANIC DIVISION' }).setTimestamp(new Date());
-    if (!state.enabled) embed.addFields({ name: 'Status Sistem', value: 'SSRP Automation sedang dinonaktifkan.' });
-    return embed;
+
+    const notes = new EmbedBuilder()
+        .setColor(0x28364A)
+        .setAuthor({ name: 'SKAW GROUP  /  MECHANIC DIVISION' })
+        .setTitle('IMPORTANT  ·  SSRP GUIDELINES')
+        .addFields(
+            {
+                name: '01  /  PELAKSANAAN',
+                value: 'Setiap mekanik wajib menyelesaikan SSRP sesuai hari dan penugasan workshop yang tercantum.',
+                inline: false,
+            },
+            {
+                name: '02  /  VERIFIKASI',
+                value: 'Bukti SSRP wajib diperiksa oleh **General Workshop** sebelum laporan diunggah ke forum LunarPride.',
+                inline: false,
+            },
+            {
+                name: '03  /  INTEGRITAS',
+                value: 'SSRP palsu atau laporan yang tidak sesuai prosedur dilarang dan dapat dikenakan **WARN**.',
+                inline: false,
+            },
+            {
+                name: '04  /  PERUBAHAN JADWAL',
+                value: 'Jadwal dapat diperbarui sewaktu-waktu berdasarkan keputusan Management Company.',
+                inline: false,
+            },
+        )
+        .setFooter({ text: 'PLEASE FOLLOW THE SCHEDULE  •  SKAW GROUP' });
+
+    return [header, ...rosterEmbeds, notes];
 }
 export async function publishSsrpSchedule(client, guild, actorId = null) {
     const state = await readState(client, guild.id);
@@ -252,7 +335,7 @@ export async function publishSsrpSchedule(client, guild, actorId = null) {
     let message = state.scheduleMessageId
         ? await channel.messages.fetch(state.scheduleMessageId).catch(() => null)
         : null;
-    const payload = { embeds: [buildScheduleEmbed(state)], allowedMentions: { parse: [] } };
+    const payload = { embeds: buildSsrpScheduleEmbeds(state), allowedMentions: { parse: [] } };
     if (message) await message.edit(payload);
     else message = await channel.send(payload);
     state.scheduleMessageId = message.id;

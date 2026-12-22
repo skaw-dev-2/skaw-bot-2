@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+    buildSsrpScheduleEmbeds,
     getSsrpReminderMinutes,
     getSsrpState,
     getSsrpWeekInfo,
@@ -82,4 +83,22 @@ test('SSRP submission history is preserved beyond the old 1,000-record threshold
     assert.equal(state.submissions.length, 1205);
     assert.equal(state.submissions[0].id, 'submission-0');
     assert.equal(state.submissions.at(-1).id, 'submission-1204');
+});
+
+test('weekly SSRP announcement uses separated, consistent roster cards', async () => {
+    const state = await getSsrpState({
+        db: { get: async (_key, fallback) => fallback, set: async () => true },
+    }, 'guild-test');
+    const payloads = buildSsrpScheduleEmbeds(state).map(embed => embed.toJSON());
+
+    assert.equal(payloads[0].title, 'SSRP SCHEDULE');
+    assert.equal(payloads.at(-1).title, 'IMPORTANT  ·  SSRP GUIDELINES');
+    assert.ok(payloads.length <= 10, 'Discord message cannot contain more than 10 embeds');
+
+    const rosterCards = payloads.slice(1, -1);
+    assert.equal(rosterCards.length, 2, 'seven seeded workshops are split into two roster cards');
+    assert.equal(rosterCards.reduce((sum, card) => sum + (card.fields?.length || 0), 0), 7);
+    assert.ok(rosterCards.every(card => card.fields.every(field => field.inline === false)));
+    assert.ok(rosterCards.every(card => card.fields.every(field =>
+        field.value.includes('SEN') && field.value.includes('KAM') && field.value.includes('SAB'))));
 });

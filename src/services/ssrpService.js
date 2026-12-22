@@ -265,13 +265,6 @@ export function buildSsrpScheduleMessages(state) {
 
         if (lines.length === 1) lines.push('> _Jadwal belum diatur._');
 
-        const assignedIds = new Set(Object.values(ws.schedule || {}).flat().map(String));
-        const pendingIds = (ws.memberIds || []).filter(id => !assignedIds.has(String(id)));
-        for (let index = 0; index < pendingIds.length; index += 8) {
-            const mentions = pendingIds.slice(index, index + 8).map(id => '<@' + id + '>').join('/');
-            lines.push('> ⏳ **Menunggu penempatan hari**: ' + mentions);
-        }
-
         lines.push('Website: ' + (ws.forumUrl
             ? '[' + safe(ws.name, 90) + '](' + ws.forumUrl + ')'
             : '_Forum LunarPride belum diatur._'));
@@ -392,7 +385,7 @@ export async function publishSsrpSchedule(client, guild, actorId = null) {
 
     state.scheduleMessageIds = messageIds;
     state.scheduleMessageId = messageIds[0] || null;
-    state.scheduleDesignVersion = 12;
+    state.scheduleDesignVersion = 13;
     state.lastAnnouncementWeekKey = getSsrpWeekInfo().weekKey;
     await writeState(client, guild.id, state, actorId);
     return messageIds;
@@ -419,20 +412,20 @@ export async function syncSsrpMemberInState(state, member) {
         if (eligible && !existed) {
             ws.memberIds.push(member.id);
             rosterChanged = true;
+        }
 
-            // If this is the first eligible mechanic and Management has not set a
-            // schedule yet, automatically give the mechanic the standard SSRP days.
-            // For workshops with multiple mechanics, retain existing assignments and
-            // show the new person as awaiting day allocation instead.
-            if (!ws.scheduleManaged && !Object.keys(ws.schedule || {}).length) {
-                if (ws.memberIds.length === 1) {
-                    ws.schedule = { 1: [member.id], 4: [member.id], 6: [member.id] };
-                    ws.scheduleManaged = true;
-                    ws.updatedAt = new Date().toISOString();
-                } else if (ws.memberIds.length >= 2) {
-                    ws.scheduleManaged = true;
-                }
+        // Any newly eligible mechanic without an existing day is assigned to Monday.
+        // For the first mechanic in a brand-new, unconfigured workshop, retain the
+        // standard Monday/Thursday/Saturday schedule.
+        if (eligible && !assigned) {
+            if (!ws.scheduleManaged && !Object.keys(ws.schedule || {}).length && ws.memberIds.length === 1) {
+                ws.schedule = { 1: [member.id], 4: [member.id], 6: [member.id] };
+            } else {
+                ws.schedule['1'] = [...new Set([...(ws.schedule['1'] || []), member.id])];
             }
+            ws.scheduleManaged = true;
+            ws.updatedAt = new Date().toISOString();
+            rosterChanged = true;
         }
 
         if (!eligible && (existed || assigned)) {
@@ -543,8 +536,19 @@ export async function syncSsrpMembers(client, guild, actorId = null) {
                 ws.scheduleManaged = true;
                 ws.updatedAt = new Date().toISOString();
             } else if (!ws.scheduleManaged && eligible.length >= 2) {
-                ws.scheduleManaged = true; // multi-member allocation must be set by Management
+                ws.scheduleManaged = true;
             }
+
+            // Automatically place eligible mechanics who have no day assignment yet
+            // on Monday. Existing assignments on other days are left untouched.
+            const assignedIds = new Set(Object.values(ws.schedule || {}).flat().map(String));
+            const unscheduledIds = eligible.filter(id => !assignedIds.has(String(id)));
+            if (unscheduledIds.length) {
+                ws.schedule['1'] = [...new Set([...(ws.schedule['1'] || []), ...unscheduledIds])];
+                ws.scheduleManaged = true;
+                ws.updatedAt = new Date().toISOString();
+            }
+
             const eligibleSet = new Set(eligible);
             for (const ids of Object.entries(ws.schedule)) {
                 for (const id of ids[1]) {
@@ -1432,7 +1436,7 @@ export async function processSsrpAutomation(client) {
         try {
             let state = await readState(client, guild.id);
             // Refresh both roster membership and the public message after an SSRP update.
-            if (state.scheduleMessageId && state.scheduleDesignVersion < 12) {
+            if (state.scheduleMessageId && state.scheduleDesignVersion < 13) {
                 await syncSsrpMembers(client, guild).catch(error => logger.warn('[SSRP] Initial member sync failed: ' + error.message));
                 state = await readState(client, guild.id);
                 if (state.scheduleMessageId && state.scheduleDesignVersion < 12) {

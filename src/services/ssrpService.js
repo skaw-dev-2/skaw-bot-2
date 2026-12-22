@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
-    ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, EmbedBuilder,
+    ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, EmbedBuilder, PermissionFlagsBits,
     MessageFlags, ModalBuilder, StringSelectMenuBuilder, TextInputBuilder,
     TextInputStyle, escapeMarkdown,
 } from 'discord.js';
@@ -118,7 +118,7 @@ function normalizeState(raw) {
             startMinute: Math.min(1439, Math.max(0, Number(raw.reminders?.startMinute ?? 900))),
             intervalMinutes: Math.min(720, Math.max(15, Number(raw.reminders?.intervalMinutes ?? 180))),
         },
-        workshops, submissions: Array.isArray(raw.submissions) ? raw.submissions.slice(-1000) : [],
+        workshops, submissions: Array.isArray(raw.submissions) ? raw.submissions : [],
         reminderAttempts: raw.reminderAttempts && typeof raw.reminderAttempts === 'object' ? raw.reminderAttempts : {},
         reminderHistory: Array.isArray(raw.reminderHistory) ? raw.reminderHistory.slice(-2000) : [],
         scheduleMessageId: validId(raw.scheduleMessageId) || null,
@@ -573,7 +573,6 @@ async function saveSubmission(client, guild, item) {
         const state = await readState(client, guild.id);
         if (state.submissions.some(saved => saved.sourceMessageId === item.sourceMessageId)) return null;
         state.submissions.push(item);
-        state.submissions = state.submissions.slice(-1000);
         await writeState(client, guild.id, state);
         return item;
     });
@@ -591,6 +590,11 @@ export async function handleSsrpMessageCreate(message, client = message?.client)
         if (!assigned) {
             await message.reply({ content: 'Laporan SSRP belum dapat dicatat karena kamu tidak tercantum sebagai petugas workshop ini. Hubungi Management untuk memeriksa jadwal.', allowedMentions: { parse: [] } }).catch(() => null);
             return { skipped: 'not-assigned' };
+        }
+        const submitter = message.member || await message.guild.members.fetch(message.author.id).catch(() => null);
+        if (!isEligibleSsrpMember(submitter, ws.roleId)) {
+            await message.reply({ content: 'Laporan SSRP belum dapat dicatat karena role Company Staff, Mechanic Division, atau role workshop kamu belum lengkap. Hubungi Management untuk pemeriksaan.', allowedMentions: { parse: [] } }).catch(() => null);
+            return { skipped: 'submitter-not-eligible' };
         }
         const clock = localClock(new Date(message.createdTimestamp || Date.now()));
         const week = getSsrpWeekInfo(new Date(message.createdTimestamp || Date.now()));
@@ -970,6 +974,25 @@ async function validateSsrpActivation(guild, state) {
     if (!forum || forum.type !== ChannelType.GuildForum) {
         throw new Error('Channel #mechanic-ssrp tidak ditemukan atau bukan Forum Channel.');
     }
+    const botMember = guild.members.me || await guild.members.fetchMe().catch(() => null);
+    if (!botMember) throw new Error('Bot tidak dapat memverifikasi permission channel.');
+    const schedulePermissions = scheduleChannel.permissionsFor(botMember);
+    if (!schedulePermissions?.has([
+        PermissionFlagsBits.ViewChannel,
+        PermissionFlagsBits.SendMessages,
+        PermissionFlagsBits.EmbedLinks,
+    ])) {
+        throw new Error('Bot membutuhkan View Channel, Send Messages, dan Embed Links di #ssrp-schedule.');
+    }
+    const forumPermissions = forum.permissionsFor(botMember);
+    if (!forumPermissions?.has([
+        PermissionFlagsBits.ViewChannel,
+        PermissionFlagsBits.ReadMessageHistory,
+        PermissionFlagsBits.SendMessagesInThreads,
+        PermissionFlagsBits.EmbedLinks,
+    ])) {
+        throw new Error('Bot membutuhkan View Channel, Read Message History, Send Messages in Threads, dan Embed Links di #mechanic-ssrp.');
+    }
     const missing = [];
     for (const ws of state.workshops.filter(item => item.active)) {
         if (!ws.threadId) {
@@ -980,6 +1003,15 @@ async function validateSsrpActivation(guild, state) {
         if (!isForumThread(thread)) {
             missing.push(ws.code + ' (thread tidak valid / bukan di #mechanic-ssrp)');
             continue;
+        }
+        const threadPermissions = thread.permissionsFor(botMember);
+        if (!threadPermissions?.has([
+            PermissionFlagsBits.ViewChannel,
+            PermissionFlagsBits.ReadMessageHistory,
+            PermissionFlagsBits.SendMessagesInThreads,
+            PermissionFlagsBits.EmbedLinks,
+        ])) {
+            missing.push(ws.code + ' (permission thread belum cukup)');
         }
         if (!await guild.roles.fetch(ws.roleId).catch(() => null)) {
             missing.push(ws.code + ' (role workshop tidak ditemukan)');

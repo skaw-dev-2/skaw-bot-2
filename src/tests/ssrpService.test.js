@@ -70,3 +70,16 @@ test('initial SSRP state contains the seven configured workshops and default rem
     assert.equal(state.reminders.startMinute, 900);
     assert.equal(state.reminders.intervalMinutes, 180);
 });
+
+test('SSRP submission history is preserved beyond the old 1,000-record threshold', async () => {
+    const submissions = Array.from({ length: 1205 }, (_, index) => ({ id: 'submission-' + index }));
+    const state = await getSsrpState({
+        db: {
+            get: async (_key, fallback) => ({ ...fallback, submissions }),
+            set: async () => true,
+        },
+    }, 'guild-test');
+    assert.equal(state.submissions.length, 1205);
+    assert.equal(state.submissions[0].id, 'submission-0');
+    assert.equal(state.submissions.at(-1).id, 'submission-1204');
+});

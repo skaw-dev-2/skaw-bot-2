@@ -62,7 +62,7 @@ test('eligible SSRP members must have all three required roles', () => {
 });
 
 test('initial SSRP state contains the seven configured workshops and default reminder settings', async () => {
-    const state = await getSsrpState({ db: { get: async (_key, fallback) => fallback } }, 'guild-test');
+    const state = await getSsrpState({ db: { get: async (_key, fallback) => fallback, set: async () => true } }, 'guild-test');
     assert.equal(state.enabled, false);
     assert.deepEqual(state.workshops.map(item => item.code), ['WS 1', 'WS 2', 'WS 3', 'WS 5', 'WS 6', 'WS 7', 'WS 8']);
     assert.equal(state.workshops[0].location, 'Montgomery');

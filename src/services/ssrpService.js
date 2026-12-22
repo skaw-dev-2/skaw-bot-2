@@ -224,116 +224,72 @@ function formatDayDate(date) {
 export function buildSsrpScheduleMessages(state) {
     const week = getSsrpWeekInfo();
     const active = state.workshops.filter(item => item.active).sort((a, b) => a.number - b.number);
-    const announcementDayOrder = [4, 6, 1, 2, 3, 5, 0];
-    const monthForDate = date => new Intl.DateTimeFormat('id-ID', {
-        timeZone: 'UTC',
-        month: 'long',
-    }).format(date);
-    const dateLabel = day => {
-        const date = dateForWeekday(week, day);
-        return monthForDate(date) + ' ' + DAYS[day];
-    };
+    const scheduleDays = [
+        { day: 4, label: 'KAM' },
+        { day: 6, label: 'SAB' },
+        { day: 1, label: 'SEN' },
+    ];
 
     const sections = [
-        [
-            '**__JADWAL SSRP MINGGU INI__**',
-            '**MINGGU KE-' + week.weekOfMonth + ' ' + week.monthName.toLocaleUpperCase('id-ID') + ' ' + week.year + '**',
-            'Periode: ' + week.startLabel + ' – ' + week.endLabel,
-        ].join('\n'),
+        '**JADWAL SSRP · MINGGU KE-' + week.weekOfMonth + ' '
+            + week.monthName.toLocaleUpperCase('id-ID') + ' ' + week.year + '**',
     ];
 
     for (const ws of active) {
-        const location = clean(ws.location, 90);
-        const locationLabel = /^daerah\b/i.test(location) || /^pom idlewood$/i.test(location)
-            ? location
-            : 'Daerah ' + location;
-        const lines = [
-            '**__WORKSHOP ' + ws.number + ' – ' + safe(locationLabel, 110) + '__**',
-        ];
-
-        for (const day of announcementDayOrder) {
-            const ids = ws.schedule[String(day)] || [];
+        const scheduleParts = [];
+        for (const entry of scheduleDays) {
+            const ids = ws.schedule[String(entry.day)] || [];
             if (!ids.length) continue;
-
-            // Break very large rosters into readable quote lines without producing
-            // a single line that approaches Discord's 2,000-character message limit.
             for (let index = 0; index < ids.length; index += 8) {
                 const mentions = ids.slice(index, index + 8).map(id => '<@' + id + '>').join('/');
-                lines.push('> 🗓️ **' + dateLabel(day) + '**: ' + mentions);
+                scheduleParts.push(entry.label + ' ' + mentions);
             }
         }
 
-        if (lines.length === 1) lines.push('> _Jadwal belum diatur._');
-        lines.push('Website: ' + (ws.forumUrl
-            ? '[' + safe(ws.name, 90) + '](' + ws.forumUrl + ')'
-            : '_Forum LunarPride belum diatur._'));
-
-        sections.push(lines.join('\n'));
+        sections.push([
+            '**WS' + ws.number + ' · ' + safe(ws.location, 90) + '**',
+            scheduleParts.length
+                ? '> 🗓️ ' + scheduleParts.join('/')
+                : '> _Jadwal belum diatur._',
+            ws.forumUrl
+                ? '[' + safe(ws.name, 90) + '](' + ws.forumUrl + ')'
+                : '_Forum LunarPride belum diatur._',
+        ].join('\n'));
     }
 
     sections.push([
-        '#NOTE : Jadwal Bisa Berganti Kapan saja.',
-        '<@&' + SSRP.mechanicRoleId + '>',
-        '',
-        '# 📢 │ PEMBERITAHUAN LAPORAN ACTIVITY ROLEPLAY WORKSHOP',
-        '',
-        '**__CATATAN PENTING__**:',
-        '• Setiap pegawai workshop WAJIB SSRP sesuai jadwal yang sudah ditentukan.',
-        '• Sebelum upload SSRP ke forum, WAJIB melapor ke General Workshop masing-masing untuk dicek kebenarannya.',
-        '• Jangan asal upload! Jika SSRP tidak dikoreksi atau tidak sesuai, akan dikenakan **WARN.**',
-        '• Jangan melakukan FAKE SSRP, SSRP wajib mengambil teks sesuai dari chatlog dan sesuai aktivitas visualnya.',
-        '• Pastikan SSRP dibuat dengan benar dan mengikuti format roleplay yang berlaku.',
-        '',
-        '*Ingat dan patuhi jadwal masing-masing!*',
-        '*Tertib, rapi, dan sesuai prosedur.*',
+        '#NOTE: Jadwal bisa berubah.',
+        '**__CATATAN PENTING__**',
+        '• Pegawai WAJIB SSRP sesuai jadwal.',
+        '• Lapor General Workshop sebelum upload.',
+        '• Laporan tak sesuai/tak dikoreksi = **WARN.**',
+        '• Dilarang FAKE SSRP; wajib sesuai chatlog & visual RP.',
+        '• Ikuti format roleplay.',
         '<@&' + SSRP.mechanicRoleId + '>',
     ].join('\n'));
 
-    // Ordinary Discord messages are limited to 2,000 characters. Keep a margin
-    // so future wording changes and Unicode emoji do not push a post over the limit.
-    const maxLength = 1900;
+    const content = sections.join('\n\n');
+    // One ordinary Discord message when the active roster fits; if Management
+    // later adds more assignments, safely split by whole workshop sections.
+    const maxLength = 1950;
+    if (content.length <= maxLength) return [content];
+
     const chunks = [];
     let current = '';
-
     for (const section of sections) {
-        if (section.length > maxLength) {
-            const lines = section.split('\n');
-            let fragment = '';
-            for (const line of lines) {
-                const candidate = fragment ? fragment + '\n' + line : line;
-                if (candidate.length > maxLength && fragment) {
-                    if (current) {
-                        chunks.push(current);
-                        current = '';
-                    }
-                    chunks.push(fragment);
-                    fragment = line;
-                } else {
-                    fragment = candidate;
-                }
-            }
-            if (fragment) {
-                if (current && (current.length + 2 + fragment.length) <= maxLength) {
-                    current += '\n\n' + fragment;
-                } else {
-                    if (current) chunks.push(current);
-                    current = fragment;
-                }
-            }
-            continue;
-        }
-
         const candidate = current ? current + '\n\n' + section : section;
         if (candidate.length <= maxLength) {
             current = candidate;
         } else {
             if (current) chunks.push(current);
+            if (section.length > maxLength) {
+                throw new Error('Satu bagian SSRP melebihi batas pesan Discord. Ringkas jadwal workshop sebelum menerbitkan.');
+            }
             current = section;
         }
     }
-
     if (current) chunks.push(current);
-    return chunks.length ? chunks : ['**__JADWAL SSRP MINGGU INI__**'];
+    return chunks;
 }
 export async function publishSsrpSchedule(client, guild, actorId = null) {
     const state = await readState(client, guild.id);
@@ -384,7 +340,7 @@ export async function publishSsrpSchedule(client, guild, actorId = null) {
 
     state.scheduleMessageIds = messageIds;
     state.scheduleMessageId = messageIds[0] || null;
-    state.scheduleDesignVersion = 9;
+    state.scheduleDesignVersion = 10;
     state.lastAnnouncementWeekKey = getSsrpWeekInfo().weekKey;
     await writeState(client, guild.id, state, actorId);
     return messageIds;
@@ -1370,7 +1326,7 @@ export async function processSsrpAutomation(client) {
         try {
             let state = await readState(client, guild.id);
             // Re-render a previously published schedule once when the announcement layout changes.
-            if (state.scheduleMessageId && state.scheduleDesignVersion < 9) {
+            if (state.scheduleMessageId && state.scheduleDesignVersion < 10) {
                 await publishSsrpSchedule(client, guild).catch(error => logger.warn('[SSRP] Schedule design refresh failed: ' + error.message));
                 state = await readState(client, guild.id);
             }

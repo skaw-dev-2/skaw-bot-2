@@ -95,6 +95,10 @@ test('weekly SSRP announcement uses a responsive single-column roster with busin
     assert.equal(payloads.length, 1, 'the announcement stays in one clean embed');
     const fields = payloads[0].fields;
     assert.equal(payloads[0].title, 'JADWAL SSRP');
+    assert.ok(!payloads[0].description.includes('WORKSHOP AKTIF'));
+    assert.ok(!payloads[0].description.includes('PENUGASAN'));
+    assert.ok(!payloads[0].description.includes('REMINDER ACTIVE'));
+    assert.ok(!payloads[0].description.includes('REMINDER DISABLED'));
 
     const workshopFields = fields.filter(field => field.name !== '__CATATAN PENTING__:');
     assert.equal(workshopFields.length, 7);

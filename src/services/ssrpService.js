@@ -218,8 +218,6 @@ function formatDayDate(date) {
 export function buildSsrpScheduleEmbeds(state) {
     const week = getSsrpWeekInfo();
     const active = state.workshops.filter(item => item.active).sort((a, b) => a.number - b.number);
-    const totalAssignments = active.reduce((sum, ws) =>
-        sum + Object.values(ws.schedule || {}).reduce((count, ids) => count + (Array.isArray(ids) ? ids.length : 0), 0), 0);
     const shortMonths = {
         Januari: 'JAN', Februari: 'FEB', Maret: 'MAR', April: 'APR',
         Mei: 'MEI', Juni: 'JUN', Juli: 'JUL', Agustus: 'AGU',
@@ -243,10 +241,6 @@ export function buildSsrpScheduleEmbeds(state) {
             '**' + week.startLabel.toUpperCase() + '  —  ' + week.endLabel.toUpperCase() + '**',
             '',
             'Jadwal resmi Screenshot Roleplay seluruh workshop SKAW Group.',
-            '',
-            '**' + String(active.length).padStart(2, '0') + ' WORKSHOP AKTIF  ·  '
-                + String(totalAssignments).padStart(2, '0') + ' PENUGASAN**',
-            state.enabled ? '🟢 **REMINDER ACTIVE**' : '⚪ **REMINDER DISABLED**',
         ].join('\n'));
 
     for (const ws of active) {
@@ -297,7 +291,7 @@ export async function publishSsrpSchedule(client, guild, actorId = null) {
     if (message) await message.edit(payload);
     else message = await channel.send(payload);
     state.scheduleMessageId = message.id;
-    state.scheduleDesignVersion = 7;
+    state.scheduleDesignVersion = 8;
     state.lastAnnouncementWeekKey = getSsrpWeekInfo().weekKey;
     await writeState(client, guild.id, state, actorId);
     return message;
@@ -1284,7 +1278,7 @@ export async function processSsrpAutomation(client) {
         try {
             let state = await readState(client, guild.id);
             // Re-render a previously published schedule once when the announcement layout changes.
-            if (state.scheduleMessageId && state.scheduleDesignVersion < 7) {
+            if (state.scheduleMessageId && state.scheduleDesignVersion < 8) {
                 await publishSsrpSchedule(client, guild).catch(error => logger.warn('[SSRP] Schedule design refresh failed: ' + error.message));
                 state = await readState(client, guild.id);
             }

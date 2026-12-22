@@ -11,6 +11,7 @@ import {
     isEligibleSsrpMember,
     syncSsrpMemberInState,
     syncSsrpMembers,
+    processSsrpAutomation,
     isValidLunarPrideUrl,
     parseSsrpScheduleInput,
 } from '../services/ssrpService.js';
@@ -532,6 +533,59 @@ test('bulk reconciliation removes invalid-role assignees from active schedule an
         6: [kevin],
     });
     assert.ok(updated.needsReview.some(item => item.userId === invalid));
+});
+
+
+
+test('startup automation reconciles a three-person WS 1 roster even without a stored schedule message ID', async () => {
+    const guildId = 'guild-startup-roster-reconcile';
+    const initial = await getSsrpState({
+        db: { get: async (_key, fallback) => fallback, set: async () => true },
+    }, guildId);
+    const workshop = initial.workshops[0];
+    const eugene = '683855432199962757';
+    const kevin = '1523372605891936265';
+    const donz = '33333333333333333';
+
+    workshop.memberIds = [eugene, kevin, donz];
+    workshop.schedule = { 1: [kevin, eugene, donz], 4: [eugene], 6: [kevin] };
+    initial.scheduleMessageId = null;
+    initial.scheduleMessageIds = [];
+    initial.rosterAllocationVersion = 0;
+    initial.enabled = false;
+
+    let storedState = JSON.parse(JSON.stringify(initial));
+    const members = new Map([
+        [eugene, makeSsrpMember(eugene, workshop.roleId)],
+        [kevin, makeSsrpMember(kevin, workshop.roleId)],
+        [donz, makeSsrpMember(donz, workshop.roleId)],
+    ]);
+    const guild = {
+        id: guildId,
+        members: { fetch: async () => members },
+    };
+    const client = {
+        db: {
+            isDegraded: () => false,
+            get: async (_key, fallback) => storedState || fallback,
+            set: async (_key, value) => {
+                storedState = JSON.parse(JSON.stringify(value));
+                return true;
+            },
+        },
+        guilds: { cache: new Map([[guildId, guild]]) },
+    };
+
+    const result = await processSsrpAutomation(client);
+    const updated = storedState.workshops.find(item => item.id === workshop.id);
+
+    assert.equal(result.errors, 0);
+    assert.equal(storedState.rosterAllocationVersion, 1);
+    assert.deepEqual(updated.schedule, {
+        1: [donz],
+        4: [eugene],
+        6: [kevin],
+    });
 });
 
 test('concurrent SSRP publishes are serialized and do not create duplicate message parts', async () => {

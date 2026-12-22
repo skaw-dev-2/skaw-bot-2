@@ -109,6 +109,15 @@ class SkawGroupBot extends Client {
       
       this.setupCronJobs();
 
+      // Run SSRP roster reconciliation immediately after Discord login; the minute
+      // cron remains as the periodic recovery/sync mechanism.
+      try {
+        const ssrpStartupSummary = await processSsrpAutomation(this);
+        startupLog('SSRP initial reconciliation completed: ' + JSON.stringify(ssrpStartupSummary));
+      } catch (ssrpStartupError) {
+        logger.error('SSRP initial reconciliation failed:', ssrpStartupError);
+      }
+
       const manualReminderCampaignId = String(process.env.MECHANIC_DUTY_REMINDER_RESEND_CAMPAIGN || '').trim();
       if (manualReminderCampaignId) {
         startupLog('Running one-time Mechanic Duty reminder resend campaign...');

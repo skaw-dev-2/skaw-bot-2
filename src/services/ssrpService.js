@@ -1567,7 +1567,7 @@ export async function processSsrpAutomation(client) {
 
             // Roster allocation has its own one-time migration marker. It must not
             // depend on the message design version, which publish updates separately.
-            if (state.scheduleMessageId && state.rosterAllocationVersion < 1) {
+            if (state.rosterAllocationVersion < 1) {
                 const result = await syncSsrpMembers(client, guild, null, { rebalance: true });
                 state = await readState(client, guild.id);
                 state.rosterAllocationVersion = 1;

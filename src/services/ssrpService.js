@@ -264,6 +264,14 @@ export function buildSsrpScheduleMessages(state) {
         }
 
         if (lines.length === 1) lines.push('> _Jadwal belum diatur._');
+
+        const assignedIds = new Set(Object.values(ws.schedule || {}).flat().map(String));
+        const pendingIds = (ws.memberIds || []).filter(id => !assignedIds.has(String(id)));
+        for (let index = 0; index < pendingIds.length; index += 8) {
+            const mentions = pendingIds.slice(index, index + 8).map(id => '<@' + id + '>').join('/');
+            lines.push('> ⏳ **Menunggu penempatan hari**: ' + mentions);
+        }
+
         lines.push('Website: ' + (ws.forumUrl
             ? '[' + safe(ws.name, 90) + '](' + ws.forumUrl + ')'
             : '_Forum LunarPride belum diatur._'));
@@ -384,7 +392,7 @@ export async function publishSsrpSchedule(client, guild, actorId = null) {
 
     state.scheduleMessageIds = messageIds;
     state.scheduleMessageId = messageIds[0] || null;
-    state.scheduleDesignVersion = 11;
+    state.scheduleDesignVersion = 12;
     state.lastAnnouncementWeekKey = getSsrpWeekInfo().weekKey;
     await writeState(client, guild.id, state, actorId);
     return messageIds;
@@ -401,21 +409,50 @@ function addNeedsReview(ws, userId, reason) {
 function clearNeedsReview(ws, userId) {
     ws.needsReview = ws.needsReview.filter(item => item.userId !== String(userId));
 }
-async function syncMemberInState(state, member) {
+export async function syncSsrpMemberInState(state, member) {
+    let rosterChanged = false;
     for (const ws of state.workshops) {
-        const eligible = isEligibleSsrpMember(member, ws.roleId);
+        const eligible = ws.active && isEligibleSsrpMember(member, ws.roleId);
         const existed = ws.memberIds.includes(member.id);
-        if (eligible && !existed) ws.memberIds.push(member.id);
-        if (!eligible && (existed || Object.values(ws.schedule).some(ids => ids.includes(member.id)))) {
-            ws.memberIds = ws.memberIds.filter(id => id !== member.id);
+        const assigned = Object.values(ws.schedule || {}).some(ids => ids.includes(member.id));
+
+        if (eligible && !existed) {
+            ws.memberIds.push(member.id);
+            rosterChanged = true;
+
+            // If this is the first eligible mechanic and Management has not set a
+            // schedule yet, automatically give the mechanic the standard SSRP days.
+            // For workshops with multiple mechanics, retain existing assignments and
+            // show the new person as awaiting day allocation instead.
+            if (!ws.scheduleManaged && !Object.keys(ws.schedule || {}).length) {
+                if (ws.memberIds.length === 1) {
+                    ws.schedule = { 1: [member.id], 4: [member.id], 6: [member.id] };
+                    ws.scheduleManaged = true;
+                    ws.updatedAt = new Date().toISOString();
+                } else if (ws.memberIds.length >= 2) {
+                    ws.scheduleManaged = true;
+                }
+            }
+        }
+
+        if (!eligible && (existed || assigned)) {
+            if (existed) ws.memberIds = ws.memberIds.filter(id => id !== member.id);
+            rosterChanged = true;
             addNeedsReview(ws, member.id, 'Role wajib tidak lagi lengkap atau anggota keluar dari workshop.');
         }
-        if (eligible) clearNeedsReview(ws, member.id);
+
+        if (eligible) {
+            const previousReviewCount = ws.needsReview.length;
+            clearNeedsReview(ws, member.id);
+            if (ws.needsReview.length !== previousReviewCount) rosterChanged = true;
+        }
     }
+    return rosterChanged;
 }
 export async function handleSsrpMemberUpdate(oldMember, newMember, client = newMember?.client) {
     try {
         if (!newMember?.guild || !client?.db || newMember.user?.bot) return { skipped: 'invalid-member' };
+        let rosterChanged = false;
         await withLock(newMember.guild.id, async () => {
             const state = await readState(client, newMember.guild.id);
             if (oldMember) {
@@ -424,14 +461,21 @@ export async function handleSsrpMemberUpdate(oldMember, newMember, client = newM
                     SSRP.mechanicRoleId,
                     ...state.workshops.map(ws => ws.roleId).filter(Boolean),
                 ]);
-                const changed = [...relevantRoleIds].some(roleId =>
+                const roleChanged = [...relevantRoleIds].some(roleId =>
                     hasRole(oldMember, roleId) !== hasRole(newMember, roleId));
-                if (!changed) return;
+                if (!roleChanged) return;
             }
-            await syncMemberInState(state, newMember);
-            await writeState(client, newMember.guild.id, state);
+            rosterChanged = await syncSsrpMemberInState(state, newMember);
+            if (rosterChanged) {
+                state.lastMemberSyncAt = Date.now();
+                await writeState(client, newMember.guild.id, state);
+            }
         });
-        return { processed: true };
+
+        if (rosterChanged) {
+            await refreshScheduleIfPublished(client, newMember.guild);
+        }
+        return { processed: true, rosterChanged };
     } catch (error) {
         logger.error('[SSRP] Member role synchronization failed:', error);
         return { skipped: 'error', error: error.message };
@@ -443,17 +487,27 @@ export async function handleSsrpMemberJoin(member, client = member?.client) {
 export async function handleSsrpMemberLeave(member, client = member?.client) {
     try {
         if (!member?.guild || !client?.db) return { skipped: 'invalid-member' };
+        let rosterChanged = false;
+        let stateChanged = false;
         await withLock(member.guild.id, async () => {
             const state = await readState(client, member.guild.id);
             for (const ws of state.workshops) {
                 const wasEligible = ws.memberIds.includes(member.id);
                 const wasAssigned = Object.values(ws.schedule).some(ids => ids.includes(member.id));
-                if (wasEligible) ws.memberIds = ws.memberIds.filter(id => id !== member.id);
-                if (wasAssigned) addNeedsReview(ws, member.id, 'Mekanik keluar dari server.');
+                if (wasEligible) {
+                    ws.memberIds = ws.memberIds.filter(id => id !== member.id);
+                    rosterChanged = true;
+                    stateChanged = true;
+                }
+                if (wasAssigned) {
+                    addNeedsReview(ws, member.id, 'Mekanik keluar dari server.');
+                    stateChanged = true;
+                }
             }
-            await writeState(client, member.guild.id, state);
+            if (stateChanged) await writeState(client, member.guild.id, state);
         });
-        return { processed: true };
+        if (rosterChanged) await refreshScheduleIfPublished(client, member.guild);
+        return { processed: true, rosterChanged };
     } catch (error) {
         logger.error('[SSRP] Member leave synchronization failed:', error);
         return { skipped: 'error', error: error.message };
@@ -467,9 +521,14 @@ export async function syncSsrpMembers(client, guild, actorId = null) {
     const summary = await withLock(guild.id, async () => {
         const state = await readState(client, guild.id);
         const emptyRosterNotices = [];
+        let rosterChanged = false;
         for (const ws of state.workshops) {
+            const previousMembers = [...ws.memberIds];
+            const previousSchedule = JSON.stringify(ws.schedule);
             const eligible = [...members.values()].filter(member => isEligibleSsrpMember(member, ws.roleId)).map(member => member.id);
             ws.memberIds = eligible;
+            if (previousMembers.length !== eligible.length
+                || previousMembers.some(id => !eligible.includes(id))) rosterChanged = true;
             if (ws.active && eligible.length === 0 && !ws.rosterEmptyNotifiedAt) {
                 ws.rosterEmptyNotifiedAt = Date.now();
                 emptyRosterNotices.push(ws.code + ' — ' + ws.location);
@@ -493,6 +552,7 @@ export async function syncSsrpMembers(client, guild, actorId = null) {
                     else clearNeedsReview(ws, id);
                 }
             }
+            if (JSON.stringify(ws.schedule) !== previousSchedule) rosterChanged = true;
         }
         state.lastMemberSyncAt = Date.now();
         await writeState(client, guild.id, state, actorId);
@@ -502,8 +562,10 @@ export async function syncSsrpMembers(client, guild, actorId = null) {
             eligibleMembers: state.workshops.reduce((sum, ws) => sum + ws.memberIds.length, 0),
             needsReview: state.workshops.reduce((sum, ws) => sum + ws.needsReview.length, 0),
             emptyRosterNotices,
+            rosterChanged,
         };
     });
+    if (summary.rosterChanged) await refreshScheduleIfPublished(client, guild);
     for (const label of summary.emptyRosterNotices) {
         await managementNotice(guild, '⚠️ SSRP: **' + label + '** belum memiliki mekanik dengan seluruh role wajib (Company Staff, Mechanic Division, dan role workshop). Mohon Management meninjau roster.');
     }
@@ -1369,10 +1431,14 @@ export async function processSsrpAutomation(client) {
         running.add(guild.id);
         try {
             let state = await readState(client, guild.id);
-            // Re-render a previously published schedule once when the announcement layout changes.
-            if (state.scheduleMessageId && state.scheduleDesignVersion < 11) {
-                await publishSsrpSchedule(client, guild).catch(error => logger.warn('[SSRP] Schedule design refresh failed: ' + error.message));
+            // Refresh both roster membership and the public message after an SSRP update.
+            if (state.scheduleMessageId && state.scheduleDesignVersion < 12) {
+                await syncSsrpMembers(client, guild).catch(error => logger.warn('[SSRP] Initial member sync failed: ' + error.message));
                 state = await readState(client, guild.id);
+                if (state.scheduleMessageId && state.scheduleDesignVersion < 12) {
+                    await publishSsrpSchedule(client, guild).catch(error => logger.warn('[SSRP] Schedule design refresh failed: ' + error.message));
+                    state = await readState(client, guild.id);
+                }
             }
             if (!state.enabled) continue;
             totals.guilds++;

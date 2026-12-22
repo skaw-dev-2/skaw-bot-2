@@ -2,11 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
     buildSsrpScheduleMessages,
+    handleSsrpMemberUpdate,
     publishSsrpSchedule,
     getSsrpReminderMinutes,
     getSsrpState,
     getSsrpWeekInfo,
     isEligibleSsrpMember,
+    syncSsrpMemberInState,
     isValidLunarPrideUrl,
     parseSsrpScheduleInput,
 } from '../services/ssrpService.js';
@@ -210,4 +212,124 @@ test('publishing ordinary SSRP text edits the legacy message and tracks addition
     assert.deepEqual(messageIds, storedState.scheduleMessageIds);
     assert.equal(storedState.scheduleMessageId, legacyId);
     assert.equal(storedState.scheduleDesignVersion, 11);
+});
+
+
+function makeSsrpMember(userId, workshopRoleId, roleIds = []) {
+    return {
+        id: userId,
+        user: { id: userId, bot: false },
+        roles: { cache: new Set([...roleIds, '1564660065783390371', '1414623229288513586', workshopRoleId]) },
+    };
+}
+
+test('a first eligible mechanic is automatically assigned standard SSRP days when no schedule exists', async () => {
+    const state = await getSsrpState({
+        db: { get: async (_key, fallback) => fallback, set: async () => true },
+    }, 'guild-single');
+    const workshop = state.workshops[0];
+    workshop.schedule = {};
+    workshop.scheduleManaged = false;
+    workshop.memberIds = [];
+
+    const memberId = '12345678901234567';
+    const changed = await syncSsrpMemberInState(state, makeSsrpMember(memberId, workshop.roleId));
+
+    assert.equal(changed, true);
+    assert.deepEqual(workshop.schedule, {
+        1: [memberId],
+        4: [memberId],
+        6: [memberId],
+    });
+    assert.ok(workshop.memberIds.includes(memberId));
+});
+
+test('a new eligible mechanic is shown as awaiting day assignment without changing existing schedules', async () => {
+    const state = await getSsrpState({
+        db: { get: async (_key, fallback) => fallback, set: async () => true },
+    }, 'guild-multi');
+    const workshop = state.workshops[0];
+    const existingSchedule = JSON.parse(JSON.stringify(workshop.schedule));
+    workshop.memberIds = [...new Set(Object.values(existingSchedule).flat())];
+    workshop.scheduleManaged = true;
+
+    const memberId = '12345678901234567';
+    const changed = await syncSsrpMemberInState(state, makeSsrpMember(memberId, workshop.roleId));
+    const announcement = buildSsrpScheduleMessages(state).join('\n\n');
+
+    assert.equal(changed, true);
+    assert.deepEqual(workshop.schedule, existingSchedule, 'existing assigned mechanics must not be reallocated');
+    assert.ok(workshop.memberIds.includes(memberId));
+    assert.ok(announcement.includes('Menunggu penempatan hari'));
+    assert.ok(announcement.includes('<@' + memberId + '>'));
+});
+
+test('a completed role assignment automatically refreshes the published SSRP schedule', async () => {
+    const guildId = 'guild-auto-refresh';
+    const legacyMessageId = '12345678901234567';
+    const newMemberId = '22345678901234567';
+    const seed = await getSsrpState({
+        db: { get: async (_key, fallback) => fallback, set: async () => true },
+    }, guildId);
+    const workshop = seed.workshops[0];
+    workshop.memberIds = [...new Set(Object.values(workshop.schedule).flat())];
+    seed.scheduleMessageId = legacyMessageId;
+    seed.scheduleMessageIds = [legacyMessageId];
+
+    let storedState = JSON.parse(JSON.stringify(seed));
+    const messageEdits = [];
+    const sentMessages = [];
+    const messages = new Map();
+    messages.set(legacyMessageId, {
+        id: legacyMessageId,
+        async edit(payload) {
+            messageEdits.push(payload);
+            return this;
+        },
+        async delete() {},
+    });
+    const channel = {
+        isTextBased: () => true,
+        messages: { fetch: async id => messages.get(id) || null },
+        async send(payload) {
+            sentMessages.push(payload);
+            const id = String(32345678901234567 + sentMessages.length);
+            const message = {
+                id,
+                async edit(next) { this.payload = next; return this; },
+                async delete() { messages.delete(id); },
+            };
+            messages.set(id, message);
+            return message;
+        },
+    };
+    const guild = {
+        id: guildId,
+        channels: { fetch: async () => channel },
+    };
+    const client = {
+        db: {
+            get: async (_key, fallback) => storedState || fallback,
+            set: async (_key, value) => {
+                storedState = JSON.parse(JSON.stringify(value));
+                return true;
+            },
+        },
+    };
+    const oldMember = {
+        id: newMemberId,
+        user: { id: newMemberId, bot: false },
+        roles: { cache: new Set(['1564660065783390371', '1414623229288513586']) },
+    };
+    const newMember = makeSsrpMember(newMemberId, workshop.roleId);
+    newMember.guild = guild;
+
+    const result = await handleSsrpMemberUpdate(oldMember, newMember, client);
+
+    assert.equal(result.rosterChanged, true);
+    assert.equal(messageEdits.length, 1, 'the existing public schedule message should be edited automatically');
+    assert.ok(messageEdits[0].content.includes('Menunggu penempatan hari'));
+    assert.ok(messageEdits[0].content.includes('<@' + newMemberId + '>'));
+    assert.ok(sentMessages.length >= 1, 'the remaining announcement part is refreshed as well');
+    assert.ok(storedState.workshops[0].memberIds.includes(newMemberId));
 });

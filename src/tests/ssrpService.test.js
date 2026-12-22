@@ -133,7 +133,7 @@ test('important SSRP notes keep clean bullet dots in ordinary text', async () =>
         db: { get: async (_key, fallback) => fallback, set: async () => true },
     }, 'guild-test');
     const allText = buildSsrpScheduleMessages(state).join('\n\n');
-    const marker = '**__CATATAN PENTING__**:';
+    const marker = '**__CATATAN PENTING__**';
     const notes = allText.slice(allText.indexOf(marker));
     const noteLines = notes.split('\n').filter(line => line.startsWith('• '));
     assert.equal(noteLines.length, 5);
@@ -210,5 +210,5 @@ test('publishing ordinary SSRP text edits the legacy message and tracks addition
     assert.ok(sentPayloads.every(payload => typeof payload.content === 'string' && payload.embeds.length === 0));
     assert.deepEqual(messageIds, storedState.scheduleMessageIds);
     assert.equal(storedState.scheduleMessageId, legacyId);
-    assert.equal(storedState.scheduleDesignVersion, 9);
+    assert.equal(storedState.scheduleDesignVersion, 10);
 });

@@ -213,7 +213,7 @@ test('publishing ordinary SSRP text edits the legacy message and tracks addition
     assert.ok(sentPayloads.every(payload => typeof payload.content === 'string' && payload.embeds.length === 0));
     assert.deepEqual(messageIds, storedState.scheduleMessageIds);
     assert.equal(storedState.scheduleMessageId, legacyId);
-    assert.equal(storedState.scheduleDesignVersion, 15);
+    assert.equal(storedState.scheduleDesignVersion, 16);
 });
 
 
@@ -411,6 +411,71 @@ test('bulk member resync balances all SSRP days when a third workshop mechanic i
     assert.ok(!buildSsrpScheduleMessages(storedState).join('\n\n').includes('Menunggu penempatan hari'));
 });
 
+
+
+
+test('bulk reconciliation fixes a three-person Monday pile-up even when an unrelated old review record remains', async () => {
+    const guildId = 'guild-monday-pileup-recovery';
+    const state = await getSsrpState({
+        db: { get: async (_key, fallback) => fallback, set: async () => true },
+    }, guildId);
+    const workshop = state.workshops[0];
+    const [eugene, kevin, donz] = [
+        '683855432199962757',
+        '1523372605891936265',
+        '33333333333333333',
+    ];
+
+    workshop.memberIds = [eugene, kevin, donz];
+    workshop.schedule = {
+        1: [kevin, eugene, donz],
+        4: [eugene],
+        6: [kevin],
+    };
+    workshop.needsReview = [{
+        userId: '44444444444444444',
+        day: 2,
+        reason: 'Historical review record unrelated to the current roster.',
+        detectedAt: new Date().toISOString(),
+    }];
+
+    let storedState = JSON.parse(JSON.stringify(state));
+    const members = new Map([
+        [eugene, makeSsrpMember(eugene, workshop.roleId)],
+        [kevin, makeSsrpMember(kevin, workshop.roleId)],
+        [donz, makeSsrpMember(donz, workshop.roleId)],
+    ]);
+    const client = {
+        db: {
+            isDegraded: () => false,
+            get: async (_key, fallback) => storedState || fallback,
+            set: async (_key, value) => {
+                storedState = JSON.parse(JSON.stringify(value));
+                return true;
+            },
+        },
+    };
+    const guild = {
+        id: guildId,
+        members: { fetch: async () => members },
+        channels: { fetch: async () => null },
+    };
+
+    const result = await syncSsrpMembers(client, guild, null, { rebalance: true });
+    const updated = storedState.workshops.find(item => item.id === workshop.id);
+
+    assert.equal(result.rosterChanged, true);
+    assert.deepEqual(updated.schedule, {
+        1: [donz],
+        4: [eugene],
+        6: [kevin],
+    });
+    assert.ok(updated.memberIds.includes(donz));
+    assert.ok(updated.needsReview.length === 1, 'the unrelated historical record is preserved');
+    const publicText = buildSsrpScheduleMessages(storedState).join('\n\n');
+    assert.ok(publicText.includes('**Desember Senin**: <@' + donz + '>'));
+    assert.ok(!publicText.includes('**Desember Senin**: <@' + kevin + '>'));
+});
 
 test('concurrent SSRP publishes are serialized and do not create duplicate message parts', async () => {
     const guildId = 'guild-publish-lock';

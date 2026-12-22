@@ -439,7 +439,7 @@ export async function publishSsrpSchedule(client, guild, actorId = null) {
 
     state.scheduleMessageIds = messageIds;
     state.scheduleMessageId = messageIds[0] || null;
-    state.scheduleDesignVersion = 15;
+    state.scheduleDesignVersion = 16;
     state.lastAnnouncementWeekKey = getSsrpWeekInfo().weekKey;
     await writeState(client, guild.id, state, actorId);
 
@@ -533,7 +533,7 @@ export function buildSsrpScheduleForRoster(memberIds, currentSchedule = {}) {
 function rebalanceWorkshopSchedule(ws, eligibleMemberIds) {
     const invalidAssignedIds = Object.values(ws.schedule || {}).flat()
         .map(String).filter(id => !eligibleMemberIds.includes(id));
-    if (invalidAssignedIds.length || ws.needsReview.length) return false;
+    if (invalidAssignedIds.length) return false;
 
     const next = buildSsrpScheduleForRoster(eligibleMemberIds, ws.schedule);
     const current = Object.fromEntries(SSRP_SCHEDULE_DAYS.map(day => [
@@ -572,7 +572,7 @@ export async function syncSsrpMemberInState(state, member) {
             if (ws.needsReview.length !== previousReviewCount) workshopRosterChanged = true;
         }
 
-        if (eligible && workshopRosterChanged && ws.needsReview.length === 0) {
+        if (eligible && workshopRosterChanged) {
             workshopRosterChanged = rebalanceWorkshopSchedule(ws, ws.memberIds) || workshopRosterChanged;
         }
 
@@ -676,7 +676,7 @@ export async function syncSsrpMembers(client, guild, actorId = null, options = {
 
             const membershipChanged = previousMembers.length !== eligible.length
                 || previousMembers.some(id => !eligible.includes(id));
-            if ((membershipChanged || options.rebalance === true) && ws.needsReview.length === 0) {
+            if (membershipChanged || options.rebalance === true) {
                 if (rebalanceWorkshopSchedule(ws, eligible)) rosterChanged = true;
             }
             if (JSON.stringify(ws.schedule) !== previousSchedule) rosterChanged = true;
@@ -1506,7 +1506,7 @@ export async function handleSsrpInteraction(interaction, client = interaction.cl
             }
             if (action === 'sync') {
                 await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-                const result = await syncSsrpMembers(client, interaction.guild, interaction.user.id);
+                const result = await syncSsrpMembers(client, interaction.guild, interaction.user.id, { rebalance: true });
                 return interaction.editReply('✅ Sinkronisasi selesai. Anggota diperiksa: ' + result.membersFetched + ' · anggota eligible: ' + result.eligibleMembers + ' · penugasan perlu ditinjau: ' + result.needsReview + '.');
             }
             if (action === 'publish') {
@@ -1560,11 +1560,11 @@ export async function processSsrpAutomation(client) {
         try {
             let state = await readState(client, guild.id);
             // Refresh both roster membership and the public message after an SSRP update.
-            if (state.scheduleMessageId && state.scheduleDesignVersion < 15) {
+            if (state.scheduleMessageId && state.scheduleDesignVersion < 16) {
                 await syncSsrpMembers(client, guild, null, { rebalance: true })
                     .catch(error => logger.warn('[SSRP] Initial roster rebalance failed: ' + error.message));
                 state = await readState(client, guild.id);
-                if (state.scheduleMessageId && state.scheduleDesignVersion < 15) {
+                if (state.scheduleMessageId && state.scheduleDesignVersion < 16) {
                     await publishSsrpSchedule(client, guild)
                         .catch(error => logger.warn('[SSRP] Schedule rebalance refresh failed: ' + error.message));
                     state = await readState(client, guild.id);
@@ -1576,7 +1576,7 @@ export async function processSsrpAutomation(client) {
             await processReminders(client, guild, new Date());
             state = await readState(client, guild.id);
             if (!state.lastMemberSyncAt || Date.now() - state.lastMemberSyncAt >= 15 * 60 * 1000) {
-                await syncSsrpMembers(client, guild).catch(error => logger.warn('[SSRP] Member sync failed: ' + error.message));
+                await syncSsrpMembers(client, guild, null, { rebalance: true }).catch(error => logger.warn('[SSRP] Member sync failed: ' + error.message));
                 state = await readState(client, guild.id);
                 totals.syncs++;
             }

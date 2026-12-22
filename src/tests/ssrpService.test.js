@@ -86,20 +86,27 @@ test('SSRP submission history is preserved beyond the old 1,000-record threshold
     assert.equal(state.submissions.at(-1).id, 'submission-1204');
 });
 
-test('weekly SSRP announcement uses separated, consistent roster cards', async () => {
+test('weekly SSRP announcement is a single aligned two-column roster with business-name links', async () => {
     const state = await getSsrpState({
         db: { get: async (_key, fallback) => fallback, set: async () => true },
     }, 'guild-test');
     const payloads = buildSsrpScheduleEmbeds(state).map(embed => embed.toJSON());
 
-    assert.equal(payloads[0].title, 'SSRP SCHEDULE');
-    assert.equal(payloads.at(-1).title, 'IMPORTANT  ·  SSRP GUIDELINES');
-    assert.ok(payloads.length <= 10, 'Discord message cannot contain more than 10 embeds');
+    assert.equal(payloads.length, 1, 'the announcement stays in one clean embed');
+    const fields = payloads[0].fields;
+    assert.equal(payloads[0].title, 'JADWAL SSRP');
 
-    const rosterCards = payloads.slice(1, -1);
-    assert.equal(rosterCards.length, 2, 'seven seeded workshops are split into two roster cards');
-    assert.equal(rosterCards.reduce((sum, card) => sum + (card.fields?.length || 0), 0), 7);
-    assert.ok(rosterCards.every(card => card.fields.every(field => field.inline === false)));
-    assert.ok(rosterCards.every(card => card.fields.every(field =>
-        field.value.includes('SEN') && field.value.includes('KAM') && field.value.includes('SAB'))));
+    const workshopFields = fields.filter(field =>
+        field.name !== '\u200b' && field.name !== 'PENGUMUMAN PENTING');
+    const spacerFields = fields.filter(field => field.name === '\u200b');
+
+    assert.equal(workshopFields.length, 7);
+    assert.equal(spacerFields.length, 5, 'spacer cells keep every desktop row aligned in two columns');
+    assert.ok(workshopFields.every(field => field.inline === true));
+    assert.ok(fields.at(-1).name === 'PENGUMUMAN PENTING');
+    assert.ok(workshopFields.every(field =>
+        field.value.includes('SEN · ') && field.value.includes('KAM · ') && field.value.includes('SAB · ')));
+    assert.ok(workshopFields.some(field => field.value.includes('[StreetKing AutoWorks 1](')));
+    assert.ok(workshopFields.every(field => !field.value.includes('BUKA TOPIK FORUM')));
+    assert.ok(fields.length <= 25, 'Discord embed field limit is respected');
 });

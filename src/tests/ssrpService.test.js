@@ -87,32 +87,31 @@ test('SSRP submission history is preserved beyond the old 1,000-record threshold
     assert.equal(state.submissions.at(-1).id, 'submission-1204');
 });
 
-test('weekly SSRP schedule is consolidated into one plain-text Discord message', async () => {
+test('weekly SSRP schedule is ordinary text with calendar emoji, quote rows and workshop links', async () => {
     const state = await getSsrpState({
         db: { get: async (_key, fallback) => fallback, set: async () => true },
     }, 'guild-test');
     const messages = buildSsrpScheduleMessages(state);
-    assert.equal(messages.length, 1, 'the current seven-workshop roster must publish as one message');
+    const allText = messages.join('\n\n');
 
-    const content = messages[0];
-    assert.ok(content.length <= 1950, 'leave a safety margin below Discord 2,000 character limit');
-    assert.ok(content.includes('**JADWAL SSRP · MINGGU KE-' + getSsrpWeekInfo().weekOfMonth));
-    assert.ok(content.includes(getSsrpWeekInfo().monthName.toLocaleUpperCase('id-ID')));
-    assert.ok(content.includes('> 🗓️ KAM <@683855432199962757>/SAB <@1523372605891936265>/SEN <@1523372605891936265>/<@683855432199962757>'));
-    assert.ok(content.includes('**WS1 · Montgomery**'));
-    assert.ok(content.includes('**WS2 · Pom Idlewood**'));
-    assert.ok(content.includes('[StreetKing AutoWorks 1](https://forum.lunarpride.net/topic/53005-id2-workshop-streetking-auto-works-hugo_francisco/)'));
-    assert.ok(content.includes('[StreetKing AutoWorks 9](https://forum.lunarpride.net/topic/52363-id8-workshop-mont-x-skaw-autoworks-9-asep_dian/)'));
-    assert.ok(content.includes('[StreetKing AutoWorks 6](https://forum.lunarpride.net/topic/51105-id10-workshop-streetking-autoworks-6-hari_parker/#comment-337783)'));
-    assert.ok(content.includes('[SKAW 7 X Florenmishima](https://forum.lunarpride.net/topic/50775-id22-workshop-skaw-7-x-florenmishima-alena-florenzia/)'));
-    assert.ok(content.includes('#NOTE: Jadwal bisa berubah.'));
-    assert.ok(content.includes('**__CATATAN PENTING__**'));
-    assert.ok(content.includes('Lapor General Workshop sebelum upload.'));
-    assert.ok(content.includes('FAKE SSRP'));
-    assert.ok(content.includes('<@&1414623229288513586>'));
-    assert.ok(!content.includes('REMINDER ACTIVE'));
-    assert.ok(!content.includes('WORKSHOP AKTIF'));
-    assert.ok(!content.includes('Website:'));
+    assert.equal(messages.length, 2, 'the current weekly schedule is intentionally split into two readable messages');
+    assert.ok(messages.every(message => message.length <= 1900), 'each text message stays safely below Discord limit');
+    assert.ok(allText.includes('**__JADWAL SSRP MINGGU INI__**'));
+    assert.match(allText, /MINGGU KE-\d+ .* \d{4}/);
+    assert.ok(allText.includes('> 🗓️ **Desember Kamis**: <@683855432199962757>'));
+    assert.ok(allText.includes('> 🗓️ **Desember Sabtu**: <@1523372605891936265>'));
+    assert.ok(allText.includes('> 🗓️ **Desember Senin**: <@1523372605891936265>/<@683855432199962757>'));
+    assert.ok(allText.includes('**__WORKSHOP 1 – Daerah Montgomery__**'));
+    assert.ok(allText.includes('**__WORKSHOP 2 – Pom Idlewood__**'));
+    assert.ok(allText.includes('Website: [StreetKing AutoWorks 1](https://forum.lunarpride.net/topic/53005-id2-workshop-streetking-auto-works-hugo_francisco/)'));
+    assert.ok(allText.includes('Website: [StreetKing AutoWorks 9](https://forum.lunarpride.net/topic/52363-id8-workshop-mont-x-skaw-autoworks-9-asep_dian/)'));
+    assert.ok(allText.includes('#NOTE : Jadwal Bisa Berganti Kapan saja.'));
+    assert.ok(allText.includes('# 📢 │ PEMBERITAHUAN LAPORAN ACTIVITY ROLEPLAY WORKSHOP'));
+    assert.ok(allText.includes('<@&1414623229288513586>'));
+    assert.ok(allText.includes('General Workshop masing-masing'));
+    assert.ok(allText.includes('FAKE SSRP'));
+    assert.ok(!allText.includes('REMINDER ACTIVE'));
+    assert.ok(!allText.includes('WORKSHOP AKTIF'));
 });
 
 
@@ -210,5 +209,5 @@ test('publishing ordinary SSRP text edits the legacy message and tracks addition
     assert.ok(sentPayloads.every(payload => typeof payload.content === 'string' && payload.embeds.length === 0));
     assert.deepEqual(messageIds, storedState.scheduleMessageIds);
     assert.equal(storedState.scheduleMessageId, legacyId);
-    assert.equal(storedState.scheduleDesignVersion, 10);
+    assert.equal(storedState.scheduleDesignVersion, 11);
 });

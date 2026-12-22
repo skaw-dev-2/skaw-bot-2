@@ -71,6 +71,7 @@ test('initial SSRP state contains the seven configured workshops and default rem
     const state = await getSsrpState({ db: { get: async (_key, fallback) => fallback, set: async () => true } }, 'guild-test');
     assert.equal(state.enabled, false);
     assert.equal(state.scheduleDesignVersion, 0);
+    assert.equal(state.rosterAllocationVersion, 0);
     assert.deepEqual(state.workshops.map(item => item.code), ['WS 1', 'WS 2', 'WS 3', 'WS 5', 'WS 6', 'WS 7', 'WS 8']);
     assert.equal(state.workshops[0].location, 'Montgomery');
     assert.equal(state.workshops[3].name, 'StreetKing AutoWorks 9');
@@ -475,6 +476,62 @@ test('bulk reconciliation fixes a three-person Monday pile-up even when an unrel
     const publicText = buildSsrpScheduleMessages(storedState).join('\n\n');
     assert.ok(publicText.includes('**Desember Senin**: <@' + donz + '>'));
     assert.ok(!publicText.includes('**Desember Senin**: <@' + kevin + '>'));
+});
+
+
+
+test('bulk reconciliation removes invalid-role assignees from active schedule and balances eligible mechanics', async () => {
+    const guildId = 'guild-invalid-assignee-recovery';
+    const state = await getSsrpState({
+        db: { get: async (_key, fallback) => fallback, set: async () => true },
+    }, guildId);
+    const workshop = state.workshops[0];
+    const eugene = '683855432199962757';
+    const kevin = '1523372605891936265';
+    const donz = '33333333333333333';
+    const invalid = '44444444444444444';
+
+    workshop.memberIds = [eugene, kevin, donz];
+    workshop.schedule = { 1: [kevin, eugene, donz, invalid], 4: [eugene], 6: [kevin] };
+    workshop.needsReview = [];
+
+    let storedState = JSON.parse(JSON.stringify(state));
+    const members = new Map([
+        [eugene, makeSsrpMember(eugene, workshop.roleId)],
+        [kevin, makeSsrpMember(kevin, workshop.roleId)],
+        [donz, makeSsrpMember(donz, workshop.roleId)],
+        [invalid, {
+            id: invalid,
+            user: { id: invalid, bot: false },
+            roles: { cache: new Set(['1414623229288513586', workshop.roleId]) },
+        }],
+    ]);
+    const client = {
+        db: {
+            isDegraded: () => false,
+            get: async (_key, fallback) => storedState || fallback,
+            set: async (_key, value) => {
+                storedState = JSON.parse(JSON.stringify(value));
+                return true;
+            },
+        },
+    };
+    const guild = {
+        id: guildId,
+        members: { fetch: async () => members },
+        channels: { fetch: async () => null },
+    };
+
+    const result = await syncSsrpMembers(client, guild, null, { rebalance: true });
+    const updated = storedState.workshops.find(item => item.id === workshop.id);
+
+    assert.equal(result.rosterChanged, true);
+    assert.deepEqual(updated.schedule, {
+        1: [donz],
+        4: [eugene],
+        6: [kevin],
+    });
+    assert.ok(updated.needsReview.some(item => item.userId === invalid));
 });
 
 test('concurrent SSRP publishes are serialized and do not create duplicate message parts', async () => {

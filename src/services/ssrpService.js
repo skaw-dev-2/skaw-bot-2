@@ -82,7 +82,7 @@ function defaultState() {
             schedule: Object.fromEntries(Object.entries(item.schedule).map(([day, ids]) => [day, [...ids]])),
         })),
         submissions: [], reminderAttempts: {}, reminderHistory: [],
-        scheduleMessageId: null, scheduleMessageIds: [], scheduleDesignVersion: 0, lastAnnouncementWeekKey: null, lastMemberSyncAt: null,
+        scheduleMessageId: null, scheduleMessageIds: [], scheduleDesignVersion: 0, rosterAllocationVersion: 0, lastAnnouncementWeekKey: null, lastMemberSyncAt: null,
         updatedAt: now, updatedBy: null,
     };
 }
@@ -130,6 +130,7 @@ function normalizeState(raw) {
             validId(raw.scheduleMessageId),
         ].filter(Boolean))],
         scheduleDesignVersion: Math.max(0, Number(raw.scheduleDesignVersion) || 0),
+        rosterAllocationVersion: Math.max(0, Number(raw.rosterAllocationVersion) || 0),
         lastAnnouncementWeekKey: clean(raw.lastAnnouncementWeekKey, 20) || null,
         lastMemberSyncAt: Number(raw.lastMemberSyncAt) || null,
         updatedAt: raw.updatedAt || null, updatedBy: validId(raw.updatedBy) || null,
@@ -531,10 +532,6 @@ export function buildSsrpScheduleForRoster(memberIds, currentSchedule = {}) {
 }
 
 function rebalanceWorkshopSchedule(ws, eligibleMemberIds) {
-    const invalidAssignedIds = Object.values(ws.schedule || {}).flat()
-        .map(String).filter(id => !eligibleMemberIds.includes(id));
-    if (invalidAssignedIds.length) return false;
-
     const next = buildSsrpScheduleForRoster(eligibleMemberIds, ws.schedule);
     const current = Object.fromEntries(SSRP_SCHEDULE_DAYS.map(day => [
         day, [...new Set((ws.schedule?.[day] || []).map(String))],
@@ -1567,16 +1564,18 @@ export async function processSsrpAutomation(client) {
         running.add(guild.id);
         try {
             let state = await readState(client, guild.id);
-            // Refresh both roster membership and the public message after an SSRP update.
-            if (state.scheduleMessageId && state.scheduleDesignVersion < 17) {
-                await syncSsrpMembers(client, guild, null, { rebalance: true })
-                    .catch(error => logger.warn('[SSRP] Initial roster rebalance failed: ' + error.message));
+
+            // Roster allocation has its own one-time migration marker. It must not
+            // depend on the message design version, which publish updates separately.
+            if (state.scheduleMessageId && state.rosterAllocationVersion < 1) {
+                const result = await syncSsrpMembers(client, guild, null, { rebalance: true });
                 state = await readState(client, guild.id);
-                if (state.scheduleMessageId && state.scheduleDesignVersion < 17) {
-                    await publishSsrpSchedule(client, guild)
-                        .catch(error => logger.warn('[SSRP] Schedule rebalance refresh failed: ' + error.message));
-                    state = await readState(client, guild.id);
-                }
+                state.rosterAllocationVersion = 1;
+                await writeState(client, guild.id, state);
+                state = await readState(client, guild.id);
+                logger.info('[SSRP] Initial roster allocation reconciliation completed for guild '
+                    + guild.id + '; rebalanced workshops: '
+                    + (result.rebalancedWorkshops.join(', ') || 'none'));
             }
             if (!state.enabled) continue;
             totals.guilds++;

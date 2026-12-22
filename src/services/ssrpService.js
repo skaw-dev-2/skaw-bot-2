@@ -1243,6 +1243,9 @@ export async function processSsrpAutomation(client) {
             let state = await readState(client, guild.id);
             if (!state.enabled) continue;
             totals.guilds++;
+            // Send due reminders first so a full member sync cannot delay the 15:00/18:00/21:00 slots.
+            await processReminders(client, guild, new Date());
+            state = await readState(client, guild.id);
             if (!state.lastMemberSyncAt || Date.now() - state.lastMemberSyncAt >= 15 * 60 * 1000) {
                 await syncSsrpMembers(client, guild).catch(error => logger.warn('[SSRP] Member sync failed: ' + error.message));
                 state = await readState(client, guild.id);
@@ -1251,7 +1254,6 @@ export async function processSsrpAutomation(client) {
             if (state.scheduleMessageId && state.lastAnnouncementWeekKey !== getSsrpWeekInfo().weekKey) {
                 await publishSsrpSchedule(client, guild).then(() => totals.published++).catch(error => logger.warn('[SSRP] Weekly schedule refresh failed: ' + error.message));
             }
-            await processReminders(client, guild, new Date());
         } catch (error) {
             totals.errors++;
             logger.error('[SSRP] Automation failed for guild ' + guild.id + ':', error);

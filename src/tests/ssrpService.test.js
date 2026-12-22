@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-    buildSsrpScheduleEmbeds,
+    buildSsrpScheduleMessages,
+    publishSsrpSchedule,
     getSsrpReminderMinutes,
     getSsrpState,
     getSsrpWeekInfo,
@@ -86,45 +87,127 @@ test('SSRP submission history is preserved beyond the old 1,000-record threshold
     assert.equal(state.submissions.at(-1).id, 'submission-1204');
 });
 
-test('weekly SSRP announcement uses a responsive single-column roster with business-name links', async () => {
+test('weekly SSRP schedule is ordinary text with calendar emoji, quote rows and workshop links', async () => {
     const state = await getSsrpState({
         db: { get: async (_key, fallback) => fallback, set: async () => true },
     }, 'guild-test');
-    const payloads = buildSsrpScheduleEmbeds(state).map(embed => embed.toJSON());
+    const messages = buildSsrpScheduleMessages(state);
+    const allText = messages.join('\n\n');
 
-    assert.equal(payloads.length, 1, 'the announcement stays in one clean embed');
-    const fields = payloads[0].fields;
-    assert.equal(payloads[0].title, 'JADWAL SSRP');
-    assert.ok(!payloads[0].description.includes('WORKSHOP AKTIF'));
-    assert.ok(!payloads[0].description.includes('PENUGASAN'));
-    assert.ok(!payloads[0].description.includes('REMINDER ACTIVE'));
-    assert.ok(!payloads[0].description.includes('REMINDER DISABLED'));
-
-    const workshopFields = fields.filter(field => field.name !== '__CATATAN PENTING__:');
-    assert.equal(workshopFields.length, 7);
-    assert.ok(workshopFields.every(field => field.inline === false), 'workshop sections must use full-width layout');
-    assert.ok(workshopFields.every(field => !field.name.includes('\\u200b')), 'no empty spacer fields');
-    assert.ok(fields.at(-1).name === '__CATATAN PENTING__:');
-    assert.ok(fields.at(-1).value.includes('Setiap pegawai workshop WAJIB SSRP sesuai jadwal yang sudah ditentukan.'));
-    assert.ok(fields.at(-1).value.includes('WAJIB melapor ke Forum WS masing-masing'));
-    assert.ok(fields.at(-1).value.includes('akan dikenakan **WARN.**'));
-    assert.ok(fields.at(-1).value.includes('FAKE SSRP'));
-    assert.ok(fields.at(-1).value.includes('format roleplay yang berlaku.'));
-    assert.ok(workshopFields.every(field =>
-        field.value.includes('SEN · ') && field.value.includes('KAM · ') && field.value.includes('SAB · ')));
-    assert.ok(workshopFields.some(field => field.value.includes('[StreetKing AutoWorks 1](')));
-    assert.ok(workshopFields.every(field => !field.value.includes('BUKA TOPIK FORUM')));
-    assert.ok(fields.length <= 25, 'Discord embed field limit is respected');
+    assert.ok(messages.length >= 2, 'schedule and guidelines should be split into readable ordinary messages');
+    assert.ok(messages.every(message => message.length <= 2000), 'Discord message length limit must be respected');
+    assert.ok(messages.every(message => typeof message === 'string'));
+    assert.ok(allText.includes('**__JADWAL SSRP MINGGU INI__**'));
+    assert.match(allText, /MINGGU KE-\d+ .* \d{4}/);
+    assert.ok(allText.includes('> 🗓️ **Desember Kamis**: <@683855432199962757>'));
+    assert.ok(allText.includes('> 🗓️ **Desember Sabtu**: <@1523372605891936265>'));
+    assert.ok(allText.includes('> 🗓️ **Desember Senin**: <@1523372605891936265>/<@683855432199962757>'));
+    assert.ok(allText.includes('**__WORKSHOP 1 – Daerah Montgomery__**'));
+    assert.ok(allText.includes('**__WORKSHOP 2 – Pom Idlewood__**'));
+    assert.ok(allText.includes('Website: [StreetKing AutoWorks 1](https://forum.lunarpride.net/topic/53005-id2-workshop-streetking-auto-works-hugo_francisco/)'));
+    assert.ok(allText.includes('Website: [StreetKing AutoWorks 9](https://forum.lunarpride.net/topic/52363-id8-workshop-mont-x-skaw-autoworks-9-asep_dian/)'));
+    assert.ok(allText.includes('#NOTE : Jadwal Bisa Berganti Kapan saja.'));
+    assert.ok(allText.includes('# 📢 │ PEMBERITAHUAN LAPORAN ACTIVITY ROLEPLAY WORKSHOP'));
+    assert.ok(allText.includes('<@&1414623229288513586>'));
+    assert.ok(allText.includes('General Workshop masing-masing'));
+    assert.ok(allText.includes('FAKE SSRP'));
+    assert.ok(!allText.includes('REMINDER ACTIVE'));
+    assert.ok(!allText.includes('WORKSHOP AKTIF'));
 });
 
-test('important SSRP notes use neat aligned bullet dots instead of diamond markers', async () => {
+test('legacy SSRP announcement message id is retained when migrating to multiple plain-text messages', async () => {
+    const legacyId = '12345678901234567';
+    const state = await getSsrpState({
+        db: {
+            get: async (_key, fallback) => ({ ...fallback, scheduleMessageId: legacyId }),
+            set: async () => true,
+        },
+    }, 'guild-test');
+    assert.equal(state.scheduleMessageId, legacyId);
+    assert.deepEqual(state.scheduleMessageIds, [legacyId]);
+});
+
+test('important SSRP notes keep clean bullet dots in ordinary text', async () => {
     const state = await getSsrpState({
         db: { get: async (_key, fallback) => fallback, set: async () => true },
     }, 'guild-test');
-    const embed = buildSsrpScheduleEmbeds(state)[0].toJSON();
-    const notes = embed.fields.at(-1);
-    const lines = notes.value.split('\n');
-    assert.equal(lines.length, 5);
-    assert.ok(lines.every(line => line.startsWith('• ')));
-    assert.ok(!notes.value.includes('🔸'));
+    const allText = buildSsrpScheduleMessages(state).join('\n\n');
+    const marker = '**__CATATAN PENTING__**:';
+    const notes = allText.slice(allText.indexOf(marker));
+    const noteLines = notes.split('\n').filter(line => line.startsWith('• '));
+    assert.equal(noteLines.length, 5);
+    assert.ok(!notes.includes('🔸'));
+});
+
+
+test('publishing ordinary SSRP text edits the legacy message and tracks additional parts', async () => {
+    const legacyId = '12345678901234567';
+    const channelMessages = new Map();
+    const editedPayloads = [];
+    const sentPayloads = [];
+    let storedState = null;
+
+    const oldMessage = {
+        id: legacyId,
+        async edit(payload) {
+            editedPayloads.push(payload);
+            return this;
+        },
+        async delete() {
+            channelMessages.delete(this.id);
+        },
+    };
+    channelMessages.set(legacyId, oldMessage);
+
+    const channel = {
+        isTextBased: () => true,
+        messages: {
+            fetch: async id => channelMessages.get(id) || null,
+        },
+        send: async payload => {
+            sentPayloads.push(payload);
+            const id = String(22345678901234567 + sentPayloads.length);
+            const message = {
+                id,
+                payload,
+                async edit(nextPayload) {
+                    this.payload = nextPayload;
+                    return this;
+                },
+                async delete() {
+                    channelMessages.delete(this.id);
+                },
+            };
+            channelMessages.set(id, message);
+            return message;
+        },
+    };
+
+    const client = {
+        db: {
+            get: async (_key, fallback) => storedState || { ...fallback, scheduleMessageId: legacyId },
+            set: async (_key, value) => {
+                storedState = JSON.parse(JSON.stringify(value));
+                return true;
+            },
+        },
+    };
+    const guild = {
+        id: 'guild-test',
+        channels: { fetch: async () => channel },
+    };
+
+    const expectedParts = buildSsrpScheduleMessages(await getSsrpState({
+        db: { get: async (_key, fallback) => ({ ...fallback, scheduleMessageId: legacyId }), set: async () => true },
+    }, guild.id));
+    const messageIds = await publishSsrpSchedule(client, guild);
+
+    assert.equal(editedPayloads.length, 1, 'the previous embed message should be converted in-place');
+    assert.equal(editedPayloads[0].content, expectedParts[0]);
+    assert.deepEqual(editedPayloads[0].embeds, []);
+    assert.equal(sentPayloads.length, expectedParts.length - 1);
+    assert.ok(sentPayloads.every(payload => typeof payload.content === 'string' && payload.embeds.length === 0));
+    assert.deepEqual(messageIds, storedState.scheduleMessageIds);
+    assert.equal(storedState.scheduleMessageId, legacyId);
+    assert.equal(storedState.scheduleDesignVersion, 9);
 });

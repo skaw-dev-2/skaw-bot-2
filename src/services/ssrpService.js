@@ -81,7 +81,7 @@ function defaultState() {
             schedule: Object.fromEntries(Object.entries(item.schedule).map(([day, ids]) => [day, [...ids]])),
         })),
         submissions: [], reminderAttempts: {}, reminderHistory: [],
-        scheduleMessageId: null, scheduleDesignVersion: 0, lastAnnouncementWeekKey: null, lastMemberSyncAt: null,
+        scheduleMessageId: null, scheduleMessageIds: [], scheduleDesignVersion: 0, lastAnnouncementWeekKey: null, lastMemberSyncAt: null,
         updatedAt: now, updatedBy: null,
     };
 }
@@ -121,7 +121,13 @@ function normalizeState(raw) {
         workshops, submissions: Array.isArray(raw.submissions) ? raw.submissions : [],
         reminderAttempts: raw.reminderAttempts && typeof raw.reminderAttempts === 'object' ? raw.reminderAttempts : {},
         reminderHistory: Array.isArray(raw.reminderHistory) ? raw.reminderHistory.slice(-2000) : [],
-        scheduleMessageId: validId(raw.scheduleMessageId) || null,
+        scheduleMessageId: validId(raw.scheduleMessageId)
+            || (Array.isArray(raw.scheduleMessageIds) ? raw.scheduleMessageIds.map(validId).find(Boolean) : null)
+            || null,
+        scheduleMessageIds: [...new Set([
+            ...(Array.isArray(raw.scheduleMessageIds) ? raw.scheduleMessageIds.map(validId) : []),
+            validId(raw.scheduleMessageId),
+        ].filter(Boolean))],
         scheduleDesignVersion: Math.max(0, Number(raw.scheduleDesignVersion) || 0),
         lastAnnouncementWeekKey: clean(raw.lastAnnouncementWeekKey, 20) || null,
         lastMemberSyncAt: Number(raw.lastMemberSyncAt) || null,
@@ -215,68 +221,119 @@ function dateForWeekday(week, weekday) {
 function formatDayDate(date) {
     return new Intl.DateTimeFormat('id-ID', { timeZone: 'UTC', day: 'numeric', month: 'long' }).format(date);
 }
-export function buildSsrpScheduleEmbeds(state) {
+export function buildSsrpScheduleMessages(state) {
     const week = getSsrpWeekInfo();
     const active = state.workshops.filter(item => item.active).sort((a, b) => a.number - b.number);
-    const shortMonths = {
-        Januari: 'JAN', Februari: 'FEB', Maret: 'MAR', April: 'APR',
-        Mei: 'MEI', Juni: 'JUN', Juli: 'JUL', Agustus: 'AGU',
-        September: 'SEP', Oktober: 'OKT', November: 'NOV', Desember: 'DES',
-    };
-    const monthShort = shortMonths[week.monthName] || week.monthName.slice(0, 3).toUpperCase();
-    const dateForDay = day => {
+    const announcementDayOrder = [4, 6, 1, 2, 3, 5, 0];
+    const monthForDate = date => new Intl.DateTimeFormat('id-ID', {
+        timeZone: 'UTC',
+        month: 'long',
+    }).format(date);
+    const dateLabel = day => {
         const date = dateForWeekday(week, day);
-        return String(date.getUTCDate()).padStart(2, '0') + ' ' + monthShort;
+        return monthForDate(date) + ' ' + DAYS[day];
     };
-    const dayShort = { 0: 'MIN', 1: 'SEN', 2: 'SEL', 3: 'RAB', 4: 'KAM', 5: 'JUM', 6: 'SAB' };
 
-    // Use a single-column layout: Discord's inline fields wrap unpredictably on
-    // narrow screens, while full-width fields remain readable on desktop and mobile.
-    const embed = new EmbedBuilder()
-        .setColor(SSRP.color)
-        .setAuthor({ name: 'SKAW GROUP  /  MECHANIC DIVISION' })
-        .setTitle('JADWAL SSRP')
-        .setDescription([
-            '**MINGGU KE-' + week.weekOfMonth + '  ·  ' + week.monthName.toLocaleUpperCase('id-ID') + ' ' + week.year + '**',
-            '**' + week.startLabel.toUpperCase() + '  —  ' + week.endLabel.toUpperCase() + '**',
-            '',
-            'Jadwal resmi Screenshot Roleplay seluruh workshop SKAW Group.',
-        ].join('\n'));
+    const sections = [
+        [
+            '**__JADWAL SSRP MINGGU INI__**',
+            '**MINGGU KE-' + week.weekOfMonth + ' ' + week.monthName.toLocaleUpperCase('id-ID') + ' ' + week.year + '**',
+            'Periode: ' + week.startLabel + ' – ' + week.endLabel,
+        ].join('\n'),
+    ];
 
     for (const ws of active) {
-        const lines = [];
-        for (const day of DAY_ORDER) {
+        const location = clean(ws.location, 90);
+        const locationLabel = /^daerah\b/i.test(location) || /^pom idlewood$/i.test(location)
+            ? location
+            : 'Daerah ' + location;
+        const lines = [
+            '**__WORKSHOP ' + ws.number + ' – ' + safe(locationLabel, 110) + '__**',
+        ];
+
+        for (const day of announcementDayOrder) {
             const ids = ws.schedule[String(day)] || [];
             if (!ids.length) continue;
-            lines.push('**' + dayShort[day] + ' · ' + dateForDay(day) + '** — '
-                + ids.map(id => '<@' + id + '>').join(', '));
-        }
-        if (!lines.length) lines.push('_Jadwal belum diatur._');
-        lines.push(ws.forumUrl
-            ? '[' + safe(ws.name, 90) + '](' + ws.forumUrl + ')'
-            : '_Forum LunarPride belum diatur._');
 
-        embed.addFields({
-            name: String(ws.number).padStart(2, '0') + '  ·  ' + safe(ws.code, 24) + ' — ' + safe(ws.location, 70),
-            value: lines.join('\n'),
-            inline: false,
-        });
+            // Break very large rosters into readable quote lines without producing
+            // a single line that approaches Discord's 2,000-character message limit.
+            for (let index = 0; index < ids.length; index += 8) {
+                const mentions = ids.slice(index, index + 8).map(id => '<@' + id + '>').join('/');
+                lines.push('> 🗓️ **' + dateLabel(day) + '**: ' + mentions);
+            }
+        }
+
+        if (lines.length === 1) lines.push('> _Jadwal belum diatur._');
+        lines.push('Website: ' + (ws.forumUrl
+            ? '[' + safe(ws.name, 90) + '](' + ws.forumUrl + ')'
+            : '_Forum LunarPride belum diatur._'));
+
+        sections.push(lines.join('\n'));
     }
 
-    embed.addFields({
-        name: '__CATATAN PENTING__:',
-        value: [
-            '• Setiap pegawai workshop WAJIB SSRP sesuai jadwal yang sudah ditentukan.',
-            '• Sebelum upload SSRP ke forum, WAJIB melapor ke Forum WS masing-masing untuk dicek kebenarannya.',
-            '• Jangan asal upload! Jika SSRP tidak dikoreksi atau tidak sesuai, akan dikenakan **WARN.**',
-            '• Jangan melakukan FAKE SSRP, SSRP wajib mengambil teks sesuai dari chatlog dan sesuai aktivitas RP.',
-            '• Pastikan SSRP dibuat dengan benar dan mengikuti format roleplay yang berlaku.',
-        ].join('\n'),
-        inline: false,
-    });
+    sections.push([
+        '#NOTE : Jadwal Bisa Berganti Kapan saja.',
+        '<@&' + SSRP.mechanicRoleId + '>',
+        '',
+        '# 📢 │ PEMBERITAHUAN LAPORAN ACTIVITY ROLEPLAY WORKSHOP',
+        '',
+        '**__CATATAN PENTING__**:',
+        '• Setiap pegawai workshop WAJIB SSRP sesuai jadwal yang sudah ditentukan.',
+        '• Sebelum upload SSRP ke forum, WAJIB melapor ke General Workshop masing-masing untuk dicek kebenarannya.',
+        '• Jangan asal upload! Jika SSRP tidak dikoreksi atau tidak sesuai, akan dikenakan **WARN.**',
+        '• Jangan melakukan FAKE SSRP, SSRP wajib mengambil teks sesuai dari chatlog dan sesuai aktivitas visualnya.',
+        '• Pastikan SSRP dibuat dengan benar dan mengikuti format roleplay yang berlaku.',
+        '',
+        '*Ingat dan patuhi jadwal masing-masing!*',
+        '*Tertib, rapi, dan sesuai prosedur.*',
+        '<@&' + SSRP.mechanicRoleId + '>',
+    ].join('\n'));
 
-    embed.setFooter({ text: 'SKAW GROUP  •  OFFICIAL SSRP SCHEDULE' }).setTimestamp(new Date());
-    return [embed];
+    // Ordinary Discord messages are limited to 2,000 characters. Keep a margin
+    // so future wording changes and Unicode emoji do not push a post over the limit.
+    const maxLength = 1900;
+    const chunks = [];
+    let current = '';
+
+    for (const section of sections) {
+        if (section.length > maxLength) {
+            const lines = section.split('\n');
+            let fragment = '';
+            for (const line of lines) {
+                const candidate = fragment ? fragment + '\n' + line : line;
+                if (candidate.length > maxLength && fragment) {
+                    if (current) {
+                        chunks.push(current);
+                        current = '';
+                    }
+                    chunks.push(fragment);
+                    fragment = line;
+                } else {
+                    fragment = candidate;
+                }
+            }
+            if (fragment) {
+                if (current && (current.length + 2 + fragment.length) <= maxLength) {
+                    current += '\n\n' + fragment;
+                } else {
+                    if (current) chunks.push(current);
+                    current = fragment;
+                }
+            }
+            continue;
+        }
+
+        const candidate = current ? current + '\n\n' + section : section;
+        if (candidate.length <= maxLength) {
+            current = candidate;
+        } else {
+            if (current) chunks.push(current);
+            current = section;
+        }
+    }
+
+    if (current) chunks.push(current);
+    return chunks.length ? chunks : ['**__JADWAL SSRP MINGGU INI__**'];
 }
 export async function publishSsrpSchedule(client, guild, actorId = null) {
     const state = await readState(client, guild.id);
@@ -284,19 +341,54 @@ export async function publishSsrpSchedule(client, guild, actorId = null) {
     if (!channel?.isTextBased?.() || typeof channel.send !== 'function') {
         throw new Error('Channel #ssrp-schedule tidak ditemukan atau tidak dapat mengirim pesan.');
     }
-    let message = state.scheduleMessageId
-        ? await channel.messages.fetch(state.scheduleMessageId).catch(() => null)
-        : null;
-    const payload = { embeds: buildSsrpScheduleEmbeds(state), allowedMentions: { parse: [] } };
-    if (message) await message.edit(payload);
-    else message = await channel.send(payload);
-    state.scheduleMessageId = message.id;
-    state.scheduleDesignVersion = 8;
+
+    const contents = buildSsrpScheduleMessages(state);
+    const existingIds = [...new Set([
+        ...(Array.isArray(state.scheduleMessageIds) ? state.scheduleMessageIds : []),
+        state.scheduleMessageId,
+    ].map(validId).filter(Boolean))];
+    const trackedIds = [...existingIds];
+    const messageIds = [];
+
+    for (let index = 0; index < contents.length; index++) {
+        const content = contents[index];
+        const existingId = existingIds[index];
+        let message = existingId
+            ? await channel.messages.fetch(existingId).catch(() => null)
+            : null;
+        const payload = {
+            content,
+            embeds: [],
+            components: [],
+            allowedMentions: { parse: [] },
+        };
+
+        if (message) {
+            await message.edit(payload);
+        } else {
+            message = await channel.send(payload);
+        }
+
+        messageIds.push(message.id);
+        trackedIds[index] = message.id;
+        state.scheduleMessageIds = [...new Set(trackedIds.filter(Boolean))];
+        state.scheduleMessageId = messageIds[0] || null;
+        await writeState(client, guild.id, state, actorId);
+    }
+
+    // Remove obsolete overflow messages if the new announcement is shorter.
+    for (const staleId of trackedIds.slice(contents.length)) {
+        const staleMessage = await channel.messages.fetch(staleId).catch(() => null);
+        if (staleMessage) await staleMessage.delete().catch(() => null);
+    }
+
+    state.scheduleMessageIds = messageIds;
+    state.scheduleMessageId = messageIds[0] || null;
+    state.scheduleDesignVersion = 9;
     state.lastAnnouncementWeekKey = getSsrpWeekInfo().weekKey;
     await writeState(client, guild.id, state, actorId);
-    return message;
+    return messageIds;
 }
-
 function addNeedsReview(ws, userId, reason) {
     for (const [day, ids] of Object.entries(ws.schedule)) {
         if (!ids.includes(String(userId))) continue;
@@ -1278,7 +1370,7 @@ export async function processSsrpAutomation(client) {
         try {
             let state = await readState(client, guild.id);
             // Re-render a previously published schedule once when the announcement layout changes.
-            if (state.scheduleMessageId && state.scheduleDesignVersion < 8) {
+            if (state.scheduleMessageId && state.scheduleDesignVersion < 9) {
                 await publishSsrpSchedule(client, guild).catch(error => logger.warn('[SSRP] Schedule design refresh failed: ' + error.message));
                 state = await readState(client, guild.id);
             }

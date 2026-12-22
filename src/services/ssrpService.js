@@ -651,9 +651,15 @@ export async function syncSsrpMembers(client, guild, actorId = null, options = {
         const emptyRosterNotices = [];
         const rebalancedWorkshops = [];
         let rosterChanged = false;
+        const workshopDiagnostics = [];
         for (const ws of state.workshops) {
             const previousMembers = [...ws.memberIds];
             const previousSchedule = JSON.stringify(ws.schedule);
+            const beforeCounts = {
+                monday: (ws.schedule?.['1'] || []).length,
+                thursday: (ws.schedule?.['4'] || []).length,
+                saturday: (ws.schedule?.['6'] || []).length,
+            };
             const eligible = [...members.values()].filter(member => isEligibleSsrpMember(member, ws.roleId)).map(member => member.id);
             ws.memberIds = eligible;
             if (previousMembers.length !== eligible.length
@@ -674,13 +680,26 @@ export async function syncSsrpMembers(client, guild, actorId = null, options = {
 
             const membershipChanged = previousMembers.length !== eligible.length
                 || previousMembers.some(id => !eligible.includes(id));
+            let wasRebalanced = false;
             if (membershipChanged || options.rebalance === true) {
-                if (rebalanceWorkshopSchedule(ws, eligible)) {
+                wasRebalanced = rebalanceWorkshopSchedule(ws, eligible);
+                if (wasRebalanced) {
                     rosterChanged = true;
                     rebalancedWorkshops.push(ws.code + ' — ' + ws.location + ' (' + eligible.length + ' pegawai)');
                 }
             }
             if (JSON.stringify(ws.schedule) !== previousSchedule) rosterChanged = true;
+            workshopDiagnostics.push({
+                workshop: ws.code,
+                eligibleMembers: eligible.length,
+                before: beforeCounts,
+                after: {
+                    monday: (ws.schedule?.['1'] || []).length,
+                    thursday: (ws.schedule?.['4'] || []).length,
+                    saturday: (ws.schedule?.['6'] || []).length,
+                },
+                rebalanced: wasRebalanced,
+            });
         }
         state.lastMemberSyncAt = Date.now();
         await writeState(client, guild.id, state, actorId);
@@ -691,6 +710,7 @@ export async function syncSsrpMembers(client, guild, actorId = null, options = {
             needsReview: state.workshops.reduce((sum, ws) => sum + ws.needsReview.length, 0),
             emptyRosterNotices,
             rebalancedWorkshops,
+            workshopDiagnostics,
             rosterChanged,
         };
     });
@@ -1567,15 +1587,16 @@ export async function processSsrpAutomation(client) {
 
             // Roster allocation has its own one-time migration marker. It must not
             // depend on the message design version, which publish updates separately.
-            if (state.rosterAllocationVersion < 1) {
+            if (state.rosterAllocationVersion < 2) {
                 const result = await syncSsrpMembers(client, guild, null, { rebalance: true });
                 state = await readState(client, guild.id);
-                state.rosterAllocationVersion = 1;
+                state.rosterAllocationVersion = 2;
                 await writeState(client, guild.id, state);
                 state = await readState(client, guild.id);
                 logger.info('[SSRP] Initial roster allocation reconciliation completed for guild '
                     + guild.id + '; rebalanced workshops: '
-                    + (result.rebalancedWorkshops.join(', ') || 'none'));
+                    + (result.rebalancedWorkshops.join(', ') || 'none')
+                    + '; workshop diagnostics: ' + JSON.stringify(result.workshopDiagnostics));
             }
             if (!state.enabled) continue;
             totals.guilds++;

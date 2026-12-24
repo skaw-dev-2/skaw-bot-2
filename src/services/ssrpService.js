@@ -28,6 +28,23 @@ const DAY_ALIASES = Object.freeze({
 });
 const DAY_ORDER = [1, 2, 3, 4, 5, 6, 0];
 const ID_RE = /^\d{17,20}$/;
+export function parseSsrpWorkshopNumber(value) {
+    const raw = String(value ?? '').trim();
+    if (!/^[0-9]{1,4}$/.test(raw)) {
+        throw new Error('Nomor workshop harus berupa angka 0–9999.');
+    }
+    const number = Number(raw);
+    if (!Number.isInteger(number) || number < 0 || number > 9999) {
+        throw new Error('Nomor workshop harus berupa angka 0–9999.');
+    }
+    return number;
+}
+
+function compareWorkshopsByNumber(a, b) {
+    return Number(a.number) - Number(b.number)
+        || String(a.id || '').localeCompare(String(b.id || ''));
+}
+
 const locks = new Map();
 const publishLocks = new Map();
 const running = new Set();
@@ -102,9 +119,15 @@ function normalizeWorkshop(input = {}) {
         const ids = [...new Set(rawIds.map(validId).filter(Boolean))];
         if (ids.length) schedule[String(day)] = ids;
     }
+    const hasExplicitNumber = input.number !== null && input.number !== undefined
+        && String(input.number).trim() !== '';
+    const parsedNumber = hasExplicitNumber ? Number(input.number) : Number.NaN;
+    const codeNumber = String(input.code || '').match(/^ *WS *#? *([0-9]+) *$/i);
+    const number = Number.isInteger(parsedNumber) && parsedNumber >= 0 && parsedNumber <= 9999
+        ? parsedNumber
+        : (codeNumber ? Number(codeNumber[1]) : 1);
     return {
-        id: clean(input.id, 64), number: Math.max(1, Number(input.number) || 1),
-        code: clean(input.code, 30) || 'WS ' + String(input.number || ''),
+        id: clean(input.id, 64), number, code: 'WS ' + number,
         name: clean(input.name, 100) || 'Workshop', location: clean(input.location, 100) || 'Belum ditentukan',
         roleId: validId(input.roleId), forumUrl: isValidLunarPrideUrl(input.forumUrl) ? String(input.forumUrl) : '',
         threadId: validId(input.threadId) || null, active: input.active !== false, schedule,
@@ -119,6 +142,18 @@ function normalizeState(raw) {
     const base = defaultState();
     const workshops = Array.isArray(raw.workshops) && raw.workshops.length
         ? raw.workshops.map(normalizeWorkshop).filter(item => item.id) : base.workshops;
+
+    // Fix the previously auto-numbered WS 9 entry that was created for AutoWorks 0.
+    // The migration is intentionally exact and will not change other AutoWorks names.
+    const legacyZeroWorkshop = workshops.find(item =>
+        /^StreetKing +AutoWorks +0$/i.test(String(item.name || '').trim())
+        && item.number !== 0);
+    if (legacyZeroWorkshop && !workshops.some(item =>
+        item.id !== legacyZeroWorkshop.id && item.number === 0)) {
+        legacyZeroWorkshop.number = 0;
+        legacyZeroWorkshop.code = 'WS 0';
+    }
+    workshops.sort(compareWorkshopsByNumber);
     return {
         ...base, ...raw, schemaVersion: 1, enabled: raw.enabled === true,
         scheduleChannelId: validId(raw.scheduleChannelId) || SSRP.scheduleChannelId,
@@ -169,6 +204,10 @@ async function readState(client, guildId) {
 }
 async function writeState(client, guildId, state, actorId = null) {
     await assertStorage(client);
+    if (Array.isArray(state.workshops)) {
+        state.workshops.sort(compareWorkshopsByNumber);
+        for (const workshop of state.workshops) workshop.code = 'WS ' + workshop.number;
+    }
     state.updatedAt = new Date().toISOString();
     state.updatedBy = validId(actorId) || state.updatedBy || null;
     const saved = await client.db.set(SSRP.key(guildId), state);
@@ -448,7 +487,7 @@ export async function publishSsrpSchedule(client, guild, actorId = null) {
 
     state.scheduleMessageIds = messageIds;
     state.scheduleMessageId = messageIds[0] || null;
-    state.scheduleDesignVersion = 17;
+    state.scheduleDesignVersion = 18;
     state.lastAnnouncementWeekKey = getSsrpWeekInfo().weekKey;
     await writeState(client, guild.id, state, actorId);
 
@@ -1209,7 +1248,8 @@ function modalField(id, label, value, max, required = true, style = TextInputSty
 function addWorkshopModal() {
     const modal = new ModalBuilder().setCustomId('skaw_ssrp:modal:add_ws').setTitle('Tambah Workshop SSRP');
     modal.addComponents(
-        modalField('name', 'Nama workshop / bisnis', '', 100, true, TextInputStyle.Short, 'StreetKing AutoWorks'),
+        modalField('number', 'Nomor workshop (0–9999)', '', 4, true, TextInputStyle.Short, '0, 4, 5, 10, ...'),
+        modalField('name', 'Nama workshop / bisnis', '', 100, true, TextInputStyle.Short, 'StreetKing AutoWorks 0'),
         modalField('location', 'Lokasi workshop', '', 100, true, TextInputStyle.Short, 'Montgomery'),
         modalField('role', 'ID atau mention role workshop', '', 30, true, TextInputStyle.Short, '123456789012345678'),
         modalField('url', 'URL topik LunarPride', '', 500, true, TextInputStyle.Short, 'https://forum.lunarpride.net/topic/...'),
@@ -1219,6 +1259,7 @@ function addWorkshopModal() {
 function editWorkshopModal(ws) {
     const modal = new ModalBuilder().setCustomId('skaw_ssrp:modal:edit_ws:' + ws.id).setTitle('Edit ' + ws.code);
     modal.addComponents(
+        modalField('number', 'Nomor workshop (0–9999)', String(ws.number), 4, true, TextInputStyle.Short, '0, 4, 5, 10, ...'),
         modalField('name', 'Nama workshop / bisnis', ws.name, 100),
         modalField('location', 'Lokasi workshop', ws.location, 100),
         modalField('role', 'ID atau mention role workshop', ws.roleId, 30),
@@ -1257,6 +1298,7 @@ function parseTime(value) {
     return Number(match[1]) * 60 + Number(match[2]);
 }
 async function saveWorkshop(client, guild, id, form, actorId, isNew) {
+    const number = parseSsrpWorkshopNumber(form.number);
     const name = clean(form.name, 100), location = clean(form.location, 100);
     const roleId = validId(form.role), forumUrl = String(form.url || '').trim();
     if (!name || !location || !roleId) throw new Error('Nama, lokasi, dan role workshop wajib diisi.');
@@ -1264,10 +1306,13 @@ async function saveWorkshop(client, guild, id, form, actorId, isNew) {
     if (!await guild.roles.fetch(roleId).catch(() => null)) throw new Error('Role workshop tidak ditemukan di server.');
     return withLock(guild.id, async () => {
         const state = await readState(client, guild.id);
+        const duplicate = state.workshops.find(item => item.id !== id && item.number === number);
+        if (duplicate) {
+            throw new Error('Nomor WS ' + number + ' sudah digunakan oleh ' + duplicate.code + '. Setiap nomor workshop harus unik.');
+        }
         let ws;
         if (isNew) {
             if (state.workshops.length >= 25) throw new Error('Batas saat ini 25 workshop agar seluruhnya dapat dikelola melalui menu Discord.');
-            const number = Math.max(0, ...state.workshops.map(item => item.number)) + 1;
             ws = normalizeWorkshop({
                 id: 'ws-' + randomUUID(), number, code: 'WS ' + number, name, location, roleId, forumUrl,
                 active: true, schedule: {}, scheduleManaged: false, memberIds: [], createdAt: new Date().toISOString(),
@@ -1282,8 +1327,9 @@ async function saveWorkshop(client, guild, id, form, actorId, isNew) {
                 }
                 ws.memberIds = [];
             }
-            Object.assign(ws, { name, location, roleId, forumUrl, updatedAt: new Date().toISOString() });
+            Object.assign(ws, { number, code: 'WS ' + number, name, location, roleId, forumUrl, updatedAt: new Date().toISOString() });
         }
+        state.workshops.sort(compareWorkshopsByNumber);
         await writeState(client, guild.id, state, actorId);
         return ws;
     });
@@ -1470,6 +1516,7 @@ export async function handleSsrpInteraction(interaction, client = interaction.cl
             await interaction.deferReply({ flags: MessageFlags.Ephemeral });
             if (kind === 'add_ws' || kind === 'edit_ws') {
                 const form = {
+                    number: interaction.fields.getTextInputValue('number'),
                     name: interaction.fields.getTextInputValue('name'),
                     location: interaction.fields.getTextInputValue('location'),
                     role: interaction.fields.getTextInputValue('role'),
@@ -1605,6 +1652,12 @@ export async function processSsrpAutomation(client) {
         running.add(guild.id);
         try {
             let state = await readState(client, guild.id);
+
+            // Re-render existing announcement once after workshop numbers/order are corrected.
+            if (state.scheduleMessageId && state.scheduleDesignVersion < 18) {
+                await publishSsrpSchedule(client, guild);
+                state = await readState(client, guild.id);
+            }
 
             // Roster allocation has its own one-time migration marker. It must not
             // depend on the message design version, which publish updates separately.

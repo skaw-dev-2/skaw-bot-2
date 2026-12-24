@@ -14,6 +14,7 @@ import {
     processSsrpAutomation,
     isValidLunarPrideUrl,
     parseSsrpScheduleInput,
+    parseSsrpWorkshopNumber,
 } from '../services/ssrpService.js';
 
 test('SSRP reminder default runs at 15:00, 18:00 and 21:00 WIB', () => {
@@ -78,6 +79,64 @@ test('initial SSRP state contains the seven configured workshops and default rem
     assert.equal(state.workshops[3].name, 'StreetKing AutoWorks 9');
     assert.equal(state.reminders.startMinute, 900);
     assert.equal(state.reminders.intervalMinutes, 180);
+});
+
+
+
+test('workshop numbers allow zero and require numeric identifiers from 0 to 9999', () => {
+    assert.equal(parseSsrpWorkshopNumber('0'), 0);
+    assert.equal(parseSsrpWorkshopNumber('4'), 4);
+    assert.equal(parseSsrpWorkshopNumber('10'), 10);
+    assert.throws(() => parseSsrpWorkshopNumber('-1'), /0–9999/);
+    assert.throws(() => parseSsrpWorkshopNumber('WS 4'), /0–9999/);
+    assert.throws(() => parseSsrpWorkshopNumber('10000'), /0–9999/);
+});
+
+test('workshop zero is repaired and workshop list is sorted by its numeric identifier', async () => {
+    const base = await getSsrpState({
+        db: { get: async (_key, fallback) => fallback, set: async () => true },
+    }, 'guild-workshop-order-base');
+    const rawState = {
+        ...base,
+        workshops: [
+            ...base.workshops,
+            {
+                ...base.workshops[0],
+                id: 'ws-new-zero',
+                number: 9,
+                code: 'WS 9',
+                name: 'StreetKing AutoWorks 0',
+                location: 'Jakarta Timur',
+            },
+            {
+                ...base.workshops[0],
+                id: 'ws-new-four',
+                number: 4,
+                code: 'WS 9',
+                name: 'StreetKing AutoWorks 4',
+                location: 'Lokasi Workshop 4',
+            },
+        ],
+    };
+    const state = await getSsrpState({
+        db: { get: async () => rawState, set: async () => true },
+    }, 'guild-workshop-order');
+    const zero = state.workshops.find(item => item.id === 'ws-new-zero');
+    const four = state.workshops.find(item => item.id === 'ws-new-four');
+
+    assert.equal(zero.number, 0);
+    assert.equal(zero.code, 'WS 0');
+    assert.equal(four.number, 4);
+    assert.equal(four.code, 'WS 4');
+    assert.deepEqual(state.workshops.map(item => item.number), [0, 1, 2, 3, 4, 5, 6, 7, 8]);
+
+    const allText = buildSsrpScheduleMessages(state).join('\\n\\n');
+    assert.ok(allText.indexOf('**__WORKSHOP 0 – Daerah Jakarta Timur__**')
+        < allText.indexOf('**__WORKSHOP 1 – Daerah Montgomery__**'));
+    assert.ok(allText.indexOf('**__WORKSHOP 3 – Daerah Flint County__**')
+        < allText.indexOf('**__WORKSHOP 4 – Daerah Lokasi Workshop 4__**'));
+    assert.ok(allText.indexOf('**__WORKSHOP 4 – Daerah Lokasi Workshop 4__**')
+        < allText.indexOf('**__WORKSHOP 5 – Daerah Gracia__**'));
 });
 
 test('SSRP submission history is preserved beyond the old 1,000-record threshold', async () => {
@@ -215,7 +274,7 @@ test('publishing ordinary SSRP text edits the legacy message and tracks addition
     assert.ok(sentPayloads.every(payload => typeof payload.content === 'string' && payload.embeds.length === 0));
     assert.deepEqual(messageIds, storedState.scheduleMessageIds);
     assert.equal(storedState.scheduleMessageId, legacyId);
-    assert.equal(storedState.scheduleDesignVersion, 17);
+    assert.equal(storedState.scheduleDesignVersion, 18);
 });
 
 

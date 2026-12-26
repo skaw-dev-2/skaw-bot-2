@@ -355,7 +355,7 @@ test('publishing SSRP converts the legacy schedule into one Components V2 messag
 
     assert.deepEqual(messageIds, storedState.scheduleMessageIds);
     assert.equal(storedState.scheduleMessageId, legacyId);
-    assert.equal(storedState.scheduleDesignVersion, 22);
+    assert.equal(storedState.scheduleDesignVersion, 23);
 });
 
 

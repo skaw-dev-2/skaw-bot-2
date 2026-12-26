@@ -366,51 +366,36 @@ export function buildSsrpScheduleMessages(state, date = new Date()) {
         '<@&' + SSRP.mechanicRoleId + '>',
     ].join('\n'));
 
-    // Ordinary Discord messages are limited to 2,000 characters. Keep a margin
-    // so future wording changes and Unicode emoji do not push a post over the limit.
-    const maxLength = 1900;
-    const chunks = [];
-    let current = '';
+    // Keep the complete schedule, workshop 8, and the important notes in one
+    // Discord message. Components V2 supports up to 6,000 text characters.
+    const fullContent = sections.join('\n\n');
+    if (fullContent.length > 6000) {
+        throw new Error('Jadwal SSRP melebihi batas 6.000 karakter untuk satu pesan. Kurangi teks atau roster terlebih dahulu.');
+    }
+    return [fullContent];
+}
 
-    for (const section of sections) {
-        if (section.length > maxLength) {
-            const lines = section.split('\n');
-            let fragment = '';
-            for (const line of lines) {
-                const candidate = fragment ? fragment + '\n' + line : line;
-                if (candidate.length > maxLength && fragment) {
-                    if (current) {
-                        chunks.push(current);
-                        current = '';
-                    }
-                    chunks.push(fragment);
-                    fragment = line;
-                } else {
-                    fragment = candidate;
-                }
-            }
-            if (fragment) {
-                if (current && (current.length + 2 + fragment.length) <= maxLength) {
-                    current += '\n\n' + fragment;
-                } else {
-                    if (current) chunks.push(current);
-                    current = fragment;
-                }
-            }
-            continue;
-        }
-
-        const candidate = current ? current + '\n\n' + section : section;
-        if (candidate.length <= maxLength) {
-            current = candidate;
-        } else {
-            if (current) chunks.push(current);
-            current = section;
-        }
+export function buildSsrpScheduleTextDisplayComponents(content) {
+    const text = String(content ?? '');
+    if (!text.trim()) throw new Error('Konten jadwal SSRP tidak boleh kosong.');
+    if (text.length > 6000) {
+        throw new Error('Jadwal SSRP melebihi batas 6.000 karakter untuk satu pesan.');
     }
 
-    if (current) chunks.push(current);
-    return chunks.length ? chunks : ['**__JADWAL SSRP MINGGU INI__**'];
+    const maxComponentLength = 4000;
+    const chunks = [];
+    let remaining = text;
+    while (remaining.length > maxComponentLength) {
+        const newline = remaining.lastIndexOf('\n', maxComponentLength);
+        const splitAt = newline > 0 ? newline : maxComponentLength;
+        chunks.push(remaining.slice(0, splitAt));
+        remaining = remaining.slice(splitAt);
+    }
+    if (remaining) chunks.push(remaining);
+    if (chunks.length > 10) {
+        throw new Error('Jadwal SSRP membutuhkan terlalu banyak komponen untuk satu pesan.');
+    }
+    return chunks.map(content => ({ type: 10, content }));
 }
 async function withPublishLock(guildId, callback) {
     const key = String(guildId);
@@ -428,7 +413,15 @@ async function withPublishLock(guildId, callback) {
 }
 
 function isSsrpScheduleMessage(message) {
-    const content = String(message?.content || '').trimStart();
+    const componentTexts = [];
+    const collectComponentText = components => {
+        for (const component of components || []) {
+            if (typeof component?.content === 'string') componentTexts.push(component.content);
+            if (Array.isArray(component?.components)) collectComponentText(component.components);
+        }
+    };
+    collectComponentText(message?.components);
+    const content = [message?.content, ...componentTexts].filter(Boolean).join('\n').trimStart();
     const embedTitles = (message?.embeds || []).map(embed =>
         String(embed?.title || '').trim().toUpperCase());
     if (embedTitles.some(title => title === 'SSRP SCHEDULE' || title === 'JADWAL SSRP')) return true;
@@ -488,13 +481,15 @@ export async function publishSsrpSchedule(client, guild, actorId = null, options
             ? await channel.messages.fetch(existingId).catch(() => null)
             : null;
         const payload = {
-            content,
+            content: '',
             embeds: [],
-            components: [],
+            components: buildSsrpScheduleTextDisplayComponents(content),
             allowedMentions: buildSsrpAllowedMentions(content),
-            // Set once when a message is created; Discord keeps this flag on later edits.
-            // Users/roles are still parsed and displayed, but push/desktop notifications are suppressed.
-            ...(!message ? { flags: MessageFlags.SuppressNotifications } : {}),
+            // Components V2 lets the full announcement remain one message.
+            // Suppress push/desktop notifications only when creating a new message;
+            // legacy messages are converted in-place by enabling the V2 flag on edit.
+            flags: MessageFlags.IsComponentsV2
+                | (!message ? MessageFlags.SuppressNotifications : 0),
         };
 
         if (message) {
@@ -536,7 +531,7 @@ export async function publishSsrpSchedule(client, guild, actorId = null, options
         const latestState = await readState(client, guild.id);
         latestState.scheduleMessageIds = [...new Set(messageIds.map(validId).filter(Boolean))];
         latestState.scheduleMessageId = validId(messageIds[0]) || null;
-        latestState.scheduleDesignVersion = 21;
+        latestState.scheduleDesignVersion = 22;
         latestState.scheduleNeedsPublish = false;
         latestState.lastAnnouncementWeekKey = getSsrpScheduleWeekInfo().weekKey;
         await writeState(client, guild.id, latestState, actorId);
@@ -1753,7 +1748,7 @@ export async function processSsrpAutomation(client) {
             let state = await readState(client, guild.id);
 
             // Re-render existing announcement once when the public schedule format changes.
-            if (state.scheduleMessageId && state.scheduleDesignVersion < 21) {
+            if (state.scheduleMessageId && state.scheduleDesignVersion < 22) {
                 await publishSsrpSchedule(client, guild);
                 state = await readState(client, guild.id);
             }

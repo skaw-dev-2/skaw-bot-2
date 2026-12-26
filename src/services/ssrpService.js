@@ -367,10 +367,10 @@ export function buildSsrpScheduleMessages(state, date = new Date()) {
     ].join('\n'));
 
     // Keep the complete schedule, workshop 8, and the important notes in one
-    // Discord message. Components V2 supports up to 6,000 text characters.
+    // Discord message. Discord currently limits combined Text Display text to 4,000 characters.
     const fullContent = sections.join('\n\n');
-    if (fullContent.length > 6000) {
-        throw new Error('Jadwal SSRP melebihi batas 6.000 karakter untuk satu pesan. Kurangi teks atau roster terlebih dahulu.');
+    if (fullContent.length > 4000) {
+        throw new Error('Jadwal SSRP melebihi batas 4.000 karakter untuk satu pesan. Kurangi teks atau roster terlebih dahulu.');
     }
     return [fullContent];
 }
@@ -378,24 +378,10 @@ export function buildSsrpScheduleMessages(state, date = new Date()) {
 export function buildSsrpScheduleTextDisplayComponents(content) {
     const text = String(content ?? '');
     if (!text.trim()) throw new Error('Konten jadwal SSRP tidak boleh kosong.');
-    if (text.length > 6000) {
-        throw new Error('Jadwal SSRP melebihi batas 6.000 karakter untuk satu pesan.');
+    if (text.length > 4000) {
+        throw new Error('Jadwal SSRP melebihi batas 4.000 karakter untuk satu pesan.');
     }
-
-    const maxComponentLength = 4000;
-    const chunks = [];
-    let remaining = text;
-    while (remaining.length > maxComponentLength) {
-        const newline = remaining.lastIndexOf('\n', maxComponentLength);
-        const splitAt = newline > 0 ? newline : maxComponentLength;
-        chunks.push(remaining.slice(0, splitAt));
-        remaining = remaining.slice(splitAt);
-    }
-    if (remaining) chunks.push(remaining);
-    if (chunks.length > 10) {
-        throw new Error('Jadwal SSRP membutuhkan terlalu banyak komponen untuk satu pesan.');
-    }
-    return chunks.map(content => ({ type: 10, content }));
+    return [{ type: 10, content: text }];
 }
 async function withPublishLock(guildId, callback) {
     const key = String(guildId);
@@ -481,14 +467,15 @@ export async function publishSsrpSchedule(client, guild, actorId = null, options
             ? await channel.messages.fetch(existingId).catch(() => null)
             : null;
         const payload = {
-            content: '',
+            content: null,
             embeds: [],
             components: buildSsrpScheduleTextDisplayComponents(content),
             allowedMentions: buildSsrpAllowedMentions(content),
             // Components V2 lets the full announcement remain one message.
-            // Suppress push/desktop notifications only when creating a new message;
-            // legacy messages are converted in-place by enabling the V2 flag on edit.
-            flags: MessageFlags.IsComponentsV2
+            // Preserve flags already set on an existing message; suppress push/desktop
+            // notifications only when creating a new announcement.
+            flags: (Number(message?.flags?.bitfield) || 0)
+                | MessageFlags.IsComponentsV2
                 | (!message ? MessageFlags.SuppressNotifications : 0),
         };
 

@@ -108,7 +108,7 @@ function defaultState() {
             schedule: Object.fromEntries(Object.entries(item.schedule).map(([day, ids]) => [day, [...ids]])),
         })),
         submissions: [], reminderAttempts: {}, reminderHistory: [],
-        scheduleMessageId: null, scheduleMessageIds: [], scheduleDesignVersion: 0, rosterAllocationVersion: 0, lastAnnouncementWeekKey: null, lastMemberSyncAt: null,
+        scheduleMessageId: null, scheduleMessageIds: [], scheduleDesignVersion: 0, rosterAllocationVersion: 0, scheduleNeedsPublish: false, lastAnnouncementWeekKey: null, lastMemberSyncAt: null,
         updatedAt: now, updatedBy: null,
     };
 }
@@ -175,6 +175,7 @@ function normalizeState(raw) {
         ].filter(Boolean))],
         scheduleDesignVersion: Math.max(0, Number(raw.scheduleDesignVersion) || 0),
         rosterAllocationVersion: Math.max(0, Number(raw.rosterAllocationVersion) || 0),
+        scheduleNeedsPublish: raw.scheduleNeedsPublish === true,
         lastAnnouncementWeekKey: clean(raw.lastAnnouncementWeekKey, 20) || null,
         lastMemberSyncAt: Number(raw.lastMemberSyncAt) || null,
         updatedAt: raw.updatedAt || null, updatedBy: validId(raw.updatedBy) || null,
@@ -517,6 +518,7 @@ export async function publishSsrpSchedule(client, guild, actorId = null, options
     state.scheduleMessageIds = messageIds;
     state.scheduleMessageId = messageIds[0] || null;
     state.scheduleDesignVersion = 19;
+    state.scheduleNeedsPublish = false;
     state.lastAnnouncementWeekKey = getSsrpWeekInfo().weekKey;
     await writeState(client, guild.id, state, actorId);
 
@@ -1434,9 +1436,21 @@ async function mapWorkshopThread(client, guild, id, threadId, actorId) {
         await writeState(client, guild.id, state, actorId);
     });
 }
-async function refreshScheduleIfPublished(client, guild) {
+export async function refreshScheduleIfPublished(client, guild) {
     const state = await readState(client, guild.id);
-    if (state.scheduleMessageId) await publishSsrpSchedule(client, guild).catch(error => logger.warn('[SSRP] Schedule refresh failed: ' + error.message));
+    if (!state.scheduleMessageId) return false;
+    try {
+        await publishSsrpSchedule(client, guild);
+        return true;
+    } catch (error) {
+        logger.warn('[SSRP] Schedule refresh failed; queued for retry: ' + error.message);
+        await withLock(guild.id, async () => {
+            const latest = await readState(client, guild.id);
+            latest.scheduleNeedsPublish = true;
+            await writeState(client, guild.id, latest);
+        }).catch(markError => logger.error('[SSRP] Could not persist pending schedule refresh:', markError));
+        return false;
+    }
 }
 
 async function validateSsrpActivation(guild, state) {
@@ -1751,6 +1765,12 @@ export async function processSsrpAutomation(client) {
                     + '; members fetched: ' + syncResult.membersFetched
                     + '; eligible assignments: ' + syncResult.eligibleMembers
                     + '; stale schedule IDs removed or roster changes: ' + syncResult.rosterChanged);
+            }
+
+            if (state.scheduleMessageId && state.scheduleNeedsPublish) {
+                await publishSsrpSchedule(client, guild)
+                    .catch(error => logger.warn('[SSRP] Pending schedule publish retry failed: ' + error.message));
+                state = await readState(client, guild.id);
             }
 
             if (!state.enabled) continue;

@@ -7,6 +7,7 @@ import {
     handleSsrpMemberUpdate,
     handleSsrpMemberLeave,
     publishSsrpSchedule,
+    refreshScheduleIfPublished,
     getSsrpReminderMinutes,
     getSsrpState,
     getSsrpWeekInfo,
@@ -855,6 +856,60 @@ test('each bot process forces a startup roster sync even when the last persisted
     assert.deepEqual(updated.memberIds, [memberId]);
     assert.deepEqual(updated.schedule, { 1: [memberId], 4: [memberId], 6: [] });
     assert.ok(updated.needsReview.some(item => item.userId === departedId));
+});
+
+
+
+test('failed event-driven schedule publish is queued and cleared after a successful retry', async () => {
+    const guildId = 'guild-pending-schedule-publish';
+    const legacyId = '12345678901234567';
+    const base = await getSsrpState({
+        db: { get: async (_key, fallback) => ({ ...fallback, scheduleMessageId: legacyId, scheduleMessageIds: [legacyId] }), set: async () => true },
+    }, guildId);
+    base.scheduleMessageId = legacyId;
+    base.scheduleMessageIds = [legacyId];
+    base.scheduleNeedsPublish = false;
+
+    let storedState = JSON.parse(JSON.stringify(base));
+    let shouldFail = true;
+    const message = {
+        id: legacyId,
+        async edit() {
+            if (shouldFail) {
+                shouldFail = false;
+                throw new Error('temporary Discord API failure');
+            }
+            return this;
+        },
+        async delete() {},
+    };
+    const channel = {
+        isTextBased: () => true,
+        messages: { fetch: async id => id === legacyId ? message : null },
+        async send() { throw new Error('unexpected schedule message creation'); },
+    };
+    const client = {
+        user: { id: '99999999999999999' },
+        db: {
+            get: async (_key, fallback) => storedState || fallback,
+            set: async (_key, value) => {
+                storedState = JSON.parse(JSON.stringify(value));
+                return true;
+            },
+        },
+    };
+    const guild = {
+        id: guildId,
+        channels: { fetch: async () => channel },
+    };
+
+    const first = await refreshScheduleIfPublished(client, guild);
+    assert.equal(first, false);
+    assert.equal(storedState.scheduleNeedsPublish, true);
+
+    const second = await refreshScheduleIfPublished(client, guild);
+    assert.equal(second, true);
+    assert.equal(storedState.scheduleNeedsPublish, false);
 });
 
 test('concurrent SSRP publishes are serialized and do not create duplicate message parts', async () => {

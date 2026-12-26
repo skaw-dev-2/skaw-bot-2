@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { MessageFlags } from 'discord.js';
 import {
     buildSsrpScheduleMessages,
+    buildSsrpScheduleTextDisplayComponents,
     buildSsrpAllowedMentions,
     buildSsrpScheduleForRoster,
     handleSsrpMemberUpdate,
@@ -204,7 +206,7 @@ test('SSRP schedule allow-lists only user and role mentions present in the gener
     assert.ok(!Object.hasOwn(allowed, 'parse'), 'explicit allow-lists must be used instead of disabling all mentions');
 });
 
-test('weekly SSRP schedule is ordinary text with calendar emoji, quote rows and workshop links', async () => {
+test('weekly SSRP schedule is one Components V2 message with calendar emoji, quote rows and workshop links', async () => {
     const state = await getSsrpState({
         db: { get: async (_key, fallback) => fallback, set: async () => true },
     }, 'guild-test');
@@ -218,8 +220,14 @@ test('weekly SSRP schedule is ordinary text with calendar emoji, quote rows and 
         return month + ' ' + dayName + ' (' + date.getUTCDate() + ')';
     };
 
-    assert.equal(messages.length, 2, 'the current weekly schedule is intentionally split into two readable messages');
-    assert.ok(messages.every(message => message.length <= 1900), 'each text message stays safely below Discord limit');
+    assert.equal(messages.length, 1, 'the complete schedule and notes must remain one Discord message');
+    assert.ok(messages[0].length <= 6000, 'the full schedule must stay within the Components V2 message text limit');
+    const workshopEightIndex = allText.indexOf('**__WORKSHOP 8 – Daerah Dragon Lot__**');
+    const notesIndex = allText.indexOf('#NOTE : Jadwal Bisa Berganti Kapan saja.');
+    assert.ok(workshopEightIndex >= 0 && notesIndex > workshopEightIndex,
+        'the important notes must appear directly after the workshop schedule, including Workshop 8');
+    const displays = buildSsrpScheduleTextDisplayComponents(messages[0]);
+    assert.ok(displays.every(component => component.type === 10 && component.content.length <= 4000));
     assert.ok(allText.includes('**__JADWAL SSRP MINGGU INI__**'));
     assert.match(allText, /MINGGU KE-\d+ .* \d{4}/);
     assert.ok(allText.includes('> 🗓️ **' + expectedDateLabel(4) + '**: **<@683855432199962757>**'));
@@ -239,7 +247,15 @@ test('weekly SSRP schedule is ordinary text with calendar emoji, quote rows and 
 });
 
 
-test('legacy SSRP announcement message id is retained when migrating to multiple plain-text messages', async () => {
+test('Components V2 splits long schedule text across display components without losing text', () => {
+    const source = 'A'.repeat(3990) + '\n' + 'B'.repeat(500);
+    const displays = buildSsrpScheduleTextDisplayComponents(source);
+    assert.equal(displays.length, 2);
+    assert.ok(displays.every(component => component.type === 10 && component.content.length <= 4000));
+    assert.equal(displays.map(component => component.content).join(''), source);
+});
+
+test('legacy SSRP announcement message id is retained when converting to one Components V2 message', async () => {
     const legacyId = '12345678901234567';
     const state = await getSsrpState({
         db: {
@@ -266,7 +282,7 @@ test('important SSRP notes use the Discord small orange diamond emoji for all fi
 });
 
 
-test('publishing ordinary SSRP text edits the legacy message and tracks additional parts', async () => {
+test('publishing SSRP converts the legacy schedule into one Components V2 message', async () => {
     const legacyId = '12345678901234567';
     const channelMessages = new Map();
     const editedPayloads = [];
@@ -328,19 +344,19 @@ test('publishing ordinary SSRP text edits the legacy message and tracks addition
     }, guild.id));
     const messageIds = await publishSsrpSchedule(client, guild);
 
-    assert.equal(editedPayloads.length, 1, 'the previous embed message should be converted in-place');
-    assert.equal(editedPayloads[0].content, expectedParts[0]);
+    assert.equal(editedPayloads.length, 1, 'the legacy schedule message should be converted in-place');
+    assert.equal(editedPayloads[0].content, '');
     assert.deepEqual(editedPayloads[0].embeds, []);
-    assert.equal(sentPayloads.length, expectedParts.length - 1);
-    assert.ok(sentPayloads.every(payload => typeof payload.content === 'string' && payload.embeds.length === 0));
-    assert.ok(sentPayloads.every(payload => Array.isArray(payload.allowedMentions.users)
-        && Array.isArray(payload.allowedMentions.roles)
-        && payload.flags === 4096), 'new schedule parts parse known mentions without push/desktop notifications');
-    assert.ok(editedPayloads[0].allowedMentions.users.length > 0, 'edited legacy schedule messages must parse user mentions');
+    assert.equal(editedPayloads[0].flags, MessageFlags.IsComponentsV2);
+    assert.equal(editedPayloads[0].components.map(component => component.content).join(''), expectedParts[0]);
+    assert.equal(sentPayloads.length, 0, 'no additional schedule messages should be created');
+    assert.ok(editedPayloads[0].allowedMentions.users.length > 0, 'edited legacy schedule messages must retain user mention parsing');
+    assert.ok(editedPayloads[0].allowedMentions.roles.includes('1414623229288513586'),
+        'role mentions in Components V2 text must remain allow-listed');
 
     assert.deepEqual(messageIds, storedState.scheduleMessageIds);
     assert.equal(storedState.scheduleMessageId, legacyId);
-    assert.equal(storedState.scheduleDesignVersion, 21);
+    assert.equal(storedState.scheduleDesignVersion, 22);
 });
 
 
@@ -376,6 +392,7 @@ test('publishing a schedule preserves a workshop added while Discord publishing 
         content: '**__JADWAL SSRP MINGGU INI__**',
         async edit(payload) {
             this.content = payload.content;
+            this.components = payload.components || [];
             if (!injected) {
                 injected = true;
                 // Simulate saveWorkshop committing after publish read its initial snapshot.
@@ -404,9 +421,11 @@ test('publishing a schedule preserves a workshop added while Discord publishing 
                 id,
                 author: { id: botId, bot: true },
                 content: payload.content,
+                components: payload.components || [],
                 embeds: [],
                 async edit(nextPayload) {
                     this.content = nextPayload.content;
+                    this.components = nextPayload.components || [];
                     this.embeds = nextPayload.embeds || [];
                     return this;
                 },
@@ -436,7 +455,10 @@ test('publishing a schedule preserves a workshop added while Discord publishing 
         'the concurrent WS 0 record must not be overwritten by a stale publish snapshot');
 
     await publishSsrpSchedule(client, guild);
-    const publishedText = [...channelMessages.values()].map(message => message.content).join('\n\n');
+    const publishedText = [...channelMessages.values()].flatMap(message => [
+        message.content || '',
+        ...(message.components || []).map(component => component.content || ''),
+    ]).join('\n\n');
     assert.ok(publishedText.includes('**__WORKSHOP 0 – Daerah Rodeo__**'),
         'the next refresh must render the preserved WS 0 workshop');
 });
@@ -1205,7 +1227,7 @@ test('publishing SSRP removes orphaned bot schedule copies but preserves unrelat
 
     const ids = await publishSsrpSchedule(client, guild);
 
-    assert.equal(ids.length, 2);
+    assert.equal(ids.length, 1, 'the current schedule must occupy a single Discord message');
     assert.deepEqual(deleted.sort(), [orphanHeaderId, orphanContinuationId].sort());
     assert.ok(channelMessages.has(memberMessageId), 'messages written by members must not be deleted');
     assert.ok(ids.every(id => channelMessages.has(id)), 'the active schedule messages must remain');

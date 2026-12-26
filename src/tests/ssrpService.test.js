@@ -808,6 +808,55 @@ test('bulk member resync prunes stale scheduled IDs but does not silently reassi
     assert.ok(announcement.includes('Menunggu peninjauan Management.'));
 });
 
+
+
+test('each bot process forces a startup roster sync even when the last persisted sync was recent', async () => {
+    const guildId = 'guild-startup-forced-sync';
+    const memberId = '683855432199962757';
+    const departedId = '1523372605891936265';
+    const initial = await getSsrpState({
+        db: { get: async (_key, fallback) => fallback, set: async () => true },
+    }, guildId);
+    const workshop = initial.workshops[0];
+    for (const other of initial.workshops.slice(1)) other.active = false;
+    workshop.memberIds = [memberId, departedId];
+    workshop.schedule = { 1: [memberId, departedId], 4: [memberId], 6: [departedId] };
+    initial.enabled = false;
+    initial.scheduleMessageId = null;
+    initial.scheduleMessageIds = [];
+    initial.rosterAllocationVersion = 6;
+    initial.lastMemberSyncAt = Date.now();
+
+    let storedState = JSON.parse(JSON.stringify(initial));
+    const members = new Map([
+        [memberId, makeSsrpMember(memberId, workshop.roleId)],
+    ]);
+    const guild = {
+        id: guildId,
+        members: { fetch: async () => members },
+    };
+    const client = {
+        db: {
+            isDegraded: () => false,
+            get: async (_key, fallback) => storedState || fallback,
+            set: async (_key, value) => {
+                storedState = JSON.parse(JSON.stringify(value));
+                return true;
+            },
+        },
+        guilds: { cache: new Map([[guildId, guild]]) },
+    };
+
+    const result = await processSsrpAutomation(client);
+    const updated = storedState.workshops.find(item => item.id === workshop.id);
+
+    assert.equal(result.errors, 0);
+    assert.equal(result.syncs, 1, 'must force one full sync for this fresh process');
+    assert.deepEqual(updated.memberIds, [memberId]);
+    assert.deepEqual(updated.schedule, { 1: [memberId], 4: [memberId], 6: [] });
+    assert.ok(updated.needsReview.some(item => item.userId === departedId));
+});
+
 test('concurrent SSRP publishes are serialized and do not create duplicate message parts', async () => {
     const guildId = 'guild-publish-lock';
     let storedState = null;

@@ -48,6 +48,7 @@ function compareWorkshopsByNumber(a, b) {
 const locks = new Map();
 const publishLocks = new Map();
 const running = new Set();
+const startupRosterSynced = new Set();
 
 const SEED = [
     { id: 'ws-1', number: 1, code: 'WS 1', name: 'StreetKing AutoWorks 1', location: 'Montgomery', roleId: '1436228415492456448', forumUrl: 'https://forum.lunarpride.net/topic/53005-id2-workshop-streetking-auto-works-hugo_francisco/', schedule: { 1: ['1523372605891936265', '683855432199962757'], 4: ['683855432199962757'], 6: ['1523372605891936265'] } },
@@ -1733,6 +1734,7 @@ export async function processSsrpAutomation(client) {
                 totals.workshopDiagnostics.push(...result.workshopDiagnostics.map(item => ({ guildId: guild.id, ...item })));
                 state = await readState(client, guild.id);
                 state.rosterAllocationVersion = 6;
+                startupRosterSynced.add(guild.id);
                 await writeState(client, guild.id, state);
                 state = await readState(client, guild.id);
                 logger.info('[SSRP] Initial roster allocation reconciliation completed for guild '
@@ -1740,12 +1742,23 @@ export async function processSsrpAutomation(client) {
                     + (result.rebalancedWorkshops.join(', ') || 'none')
                     + '; workshop diagnostics: ' + JSON.stringify(result.workshopDiagnostics));
             }
+            if (!startupRosterSynced.has(guild.id)) {
+                const syncResult = await syncSsrpMembers(client, guild, null, { rebalance: true });
+                startupRosterSynced.add(guild.id);
+                state = await readState(client, guild.id);
+                totals.syncs++;
+                logger.info('[SSRP] Startup member sync completed for guild ' + guild.id
+                    + '; members fetched: ' + syncResult.membersFetched
+                    + '; eligible assignments: ' + syncResult.eligibleMembers
+                    + '; stale schedule IDs removed or roster changes: ' + syncResult.rosterChanged);
+            }
+
             if (!state.enabled) continue;
             totals.guilds++;
             // Send due reminders first so a full member sync cannot delay the 15:00/18:00/21:00 slots.
             await processReminders(client, guild, new Date());
             state = await readState(client, guild.id);
-            if (!state.lastMemberSyncAt || Date.now() - state.lastMemberSyncAt >= 15 * 60 * 1000) {
+            if (!state.lastMemberSyncAt || Date.now() - state.lastMemberSyncAt >= 5 * 60 * 1000) {
                 await syncSsrpMembers(client, guild, null, { rebalance: true }).catch(error => logger.warn('[SSRP] Member sync failed: ' + error.message));
                 state = await readState(client, guild.id);
                 totals.syncs++;

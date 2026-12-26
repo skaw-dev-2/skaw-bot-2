@@ -4,6 +4,7 @@ import {
     buildSsrpScheduleMessages,
     buildSsrpScheduleForRoster,
     handleSsrpMemberUpdate,
+    handleSsrpMemberLeave,
     publishSsrpSchedule,
     getSsrpReminderMinutes,
     getSsrpState,
@@ -666,6 +667,120 @@ test('startup automation reconciles a three-person WS 1 roster even without a st
         4: [eugene],
         6: [kevin],
     });
+});
+
+
+
+test('a member who loses a required role is removed from active SSRP mentions and left for Management review', async () => {
+    const state = await getSsrpState({
+        db: { get: async (_key, fallback) => fallback, set: async () => true },
+    }, 'guild-role-loss');
+    const workshop = state.workshops[0];
+    const departedId = '1523372605891936265';
+    const retainedId = '683855432199962757';
+    workshop.memberIds = [departedId, retainedId];
+    workshop.schedule = { 1: [departedId, retainedId], 4: [retainedId], 6: [departedId] };
+
+    const memberWithoutStaffRole = {
+        id: departedId,
+        user: { id: departedId, bot: false, username: 'Former Mechanic' },
+        roles: { cache: new Set(['1414623229288513586', workshop.roleId]) },
+    };
+
+    const changed = await syncSsrpMemberInState(state, memberWithoutStaffRole);
+    const announcement = buildSsrpScheduleMessages(state).join('\\n\\n');
+
+    assert.equal(changed, true);
+    assert.ok(!workshop.memberIds.includes(departedId));
+    assert.deepEqual(workshop.schedule, { 1: [retainedId], 4: [retainedId], 6: [] });
+    assert.ok(workshop.needsReview.some(item => item.userId === departedId && item.day === 1));
+    assert.ok(workshop.needsReview.some(item => item.userId === departedId && item.day === 6));
+    assert.ok(!announcement.includes('<@' + departedId + '>'));
+    assert.ok(announcement.includes('Menunggu peninjauan Management.'));
+});
+
+test('a member leaving the server is removed from all public SSRP assignments without deleting history', async () => {
+    const guildId = 'guild-member-leave';
+    const departedId = '1523372605891936265';
+    const retainedId = '683855432199962757';
+    const state = await getSsrpState({
+        db: { get: async (_key, fallback) => fallback, set: async () => true },
+    }, guildId);
+    const workshop = state.workshops[0];
+    workshop.memberIds = [departedId, retainedId];
+    workshop.schedule = { 1: [departedId, retainedId], 4: [retainedId], 6: [departedId] };
+    state.submissions = [{
+        id: 'history-1', workshopId: workshop.id, submitterId: departedId,
+        status: 'completed', createdAt: new Date().toISOString(),
+    }];
+    let storedState = JSON.parse(JSON.stringify(state));
+
+    const client = {
+        db: {
+            get: async (_key, fallback) => storedState || fallback,
+            set: async (_key, value) => {
+                storedState = JSON.parse(JSON.stringify(value));
+                return true;
+            },
+        },
+    };
+    const guild = { id: guildId, channels: { fetch: async () => null } };
+    const member = { id: departedId, guild, client };
+
+    const result = await handleSsrpMemberLeave(member, client);
+    const updated = storedState.workshops.find(item => item.id === workshop.id);
+    const announcement = buildSsrpScheduleMessages(storedState).join('\\n\\n');
+
+    assert.equal(result.processed, true);
+    assert.equal(result.rosterChanged, true);
+    assert.ok(!updated.memberIds.includes(departedId));
+    assert.deepEqual(updated.schedule, { 1: [retainedId], 4: [retainedId], 6: [] });
+    assert.ok(updated.needsReview.some(item => item.userId === departedId));
+    assert.equal(storedState.submissions.length, 1, 'historical SSRP submissions must be retained');
+    assert.ok(!announcement.includes('<@' + departedId + '>'));
+    assert.ok(announcement.includes('Menunggu peninjauan Management.'));
+});
+
+test('bulk member resync prunes stale scheduled IDs but does not silently reassign the vacant day', async () => {
+    const guildId = 'guild-bulk-stale-id';
+    const departedId = '1523372605891936265';
+    const retainedId = '683855432199962757';
+    const state = await getSsrpState({
+        db: { get: async (_key, fallback) => fallback, set: async () => true },
+    }, guildId);
+    const workshop = state.workshops[0];
+    workshop.memberIds = [departedId, retainedId];
+    workshop.schedule = { 1: [departedId, retainedId], 4: [retainedId], 6: [departedId] };
+
+    let storedState = JSON.parse(JSON.stringify(state));
+    const members = new Map([
+        [retainedId, makeSsrpMember(retainedId, workshop.roleId)],
+    ]);
+    const client = {
+        db: {
+            isDegraded: () => false,
+            get: async (_key, fallback) => storedState || fallback,
+            set: async (_key, value) => {
+                storedState = JSON.parse(JSON.stringify(value));
+                return true;
+            },
+        },
+    };
+    const guild = {
+        id: guildId,
+        members: { fetch: async () => members },
+        channels: { fetch: async () => null },
+    };
+
+    const result = await syncSsrpMembers(client, guild, null, { rebalance: true });
+    const updated = storedState.workshops.find(item => item.id === workshop.id);
+    const announcement = buildSsrpScheduleMessages(storedState).join('\\n\\n');
+
+    assert.equal(result.rosterChanged, true);
+    assert.deepEqual(updated.schedule, { 1: [retainedId], 4: [retainedId], 6: [] });
+    assert.ok(updated.needsReview.some(item => item.userId === departedId));
+    assert.ok(!announcement.includes('<@' + departedId + '>'));
+    assert.ok(announcement.includes('Menunggu peninjauan Management.'));
 });
 
 test('concurrent SSRP publishes are serialized and do not create duplicate message parts', async () => {

@@ -302,13 +302,19 @@ export function buildSsrpScheduleMessages(state) {
 
         for (const day of announcementDayOrder) {
             const ids = ws.schedule[String(day)] || [];
-            if (!ids.length) continue;
+            if (ids.length) {
+                // Break very large rosters into readable quote lines without producing
+                // a single line that approaches Discord's 2,000-character message limit.
+                for (let index = 0; index < ids.length; index += 8) {
+                    const mentions = ids.slice(index, index + 8).map(id => '<@' + id + '>').join('/');
+                    lines.push('> 🗓️ **' + dateLabel(day) + '**: ' + mentions);
+                }
+                continue;
+            }
 
-            // Break very large rosters into readable quote lines without producing
-            // a single line that approaches Discord's 2,000-character message limit.
-            for (let index = 0; index < ids.length; index += 8) {
-                const mentions = ids.slice(index, index + 8).map(id => '<@' + id + '>').join('/');
-                lines.push('> 🗓️ **' + dateLabel(day) + '**: ' + mentions);
+            const needsManagementReview = ws.needsReview.some(item => Number(item.day) === day);
+            if (needsManagementReview) {
+                lines.push('> 🗓️ **' + dateLabel(day) + '**: _Menunggu peninjauan Management._');
             }
         }
 
@@ -517,6 +523,20 @@ function clearNeedsReview(ws, userId) {
     ws.needsReview = ws.needsReview.filter(item => item.userId !== String(userId));
 }
 
+function removeMemberFromActiveSchedule(ws, userId) {
+    const targetId = String(userId);
+    let removed = false;
+    for (const [day, rawIds] of Object.entries(ws.schedule || {})) {
+        if (!Array.isArray(rawIds) || !rawIds.some(id => String(id) === targetId)) continue;
+        // Record the assignment before removing the mention so management can review it.
+        addNeedsReview(ws, targetId, 'Pegawai tidak lagi memenuhi role wajib atau sudah keluar dari server.');
+        ws.schedule[day] = rawIds.filter(id => String(id) !== targetId);
+        removed = true;
+    }
+    if (removed) ws.updatedAt = new Date().toISOString();
+    return removed;
+}
+
 const SSRP_SCHEDULE_DAYS = ['1', '4', '6']; // Senin, Kamis, Sabtu
 
 export function buildSsrpScheduleForRoster(memberIds, currentSchedule = {}) {
@@ -606,8 +626,11 @@ export async function syncSsrpMemberInState(state, member) {
 
         if (!eligible && (existed || assigned)) {
             if (existed) ws.memberIds = ws.memberIds.filter(id => id !== member.id);
+            if (assigned) removeMemberFromActiveSchedule(ws, member.id);
             workshopRosterChanged = true;
-            addNeedsReview(ws, member.id, 'Role wajib tidak lagi lengkap atau anggota keluar dari workshop.');
+            if (!assigned) {
+                addNeedsReview(ws, member.id, 'Role wajib tidak lagi lengkap atau anggota keluar dari workshop.');
+            }
         }
 
         if (eligible) {
@@ -668,16 +691,13 @@ export async function handleSsrpMemberLeave(member, client = member?.client) {
             const state = await readState(client, member.guild.id);
             for (const ws of state.workshops) {
                 const wasEligible = ws.memberIds.includes(member.id);
-                const wasAssigned = Object.values(ws.schedule).some(ids => ids.includes(member.id));
+                const wasAssigned = removeMemberFromActiveSchedule(ws, member.id);
                 if (wasEligible) {
                     ws.memberIds = ws.memberIds.filter(id => id !== member.id);
-                    rosterChanged = true;
                     stateChanged = true;
                 }
-                if (wasAssigned) {
-                    addNeedsReview(ws, member.id, 'Mekanik keluar dari server.');
-                    stateChanged = true;
-                }
+                if (wasAssigned) stateChanged = true;
+                if (wasEligible || wasAssigned) rosterChanged = true;
             }
             if (stateChanged) await writeState(client, member.guild.id, state);
         });
@@ -718,17 +738,26 @@ export async function syncSsrpMembers(client, guild, actorId = null, options = {
                 ws.rosterEmptyNotifiedAt = null;
             }
             const eligibleSet = new Set(eligible);
-            for (const ids of Object.entries(ws.schedule)) {
-                for (const id of ids[1]) {
-                    if (!eligibleSet.has(id)) addNeedsReview(ws, id, 'Penugasan perlu ditinjau: role Company Staff, Mechanic Division, atau role workshop tidak lengkap.');
-                    else clearNeedsReview(ws, id);
+            let invalidAssignmentRemoved = false;
+            for (const [day, ids] of Object.entries(ws.schedule)) {
+                const invalidIds = ids.filter(id => !eligibleSet.has(String(id)));
+                for (const id of invalidIds) {
+                    addNeedsReview(ws, id, 'Penugasan perlu ditinjau: role Company Staff, Mechanic Division, atau role workshop tidak lengkap.');
+                }
+                if (invalidIds.length) {
+                    ws.schedule[day] = ids.filter(id => eligibleSet.has(String(id)));
+                    invalidAssignmentRemoved = true;
+                    rosterChanged = true;
+                }
+                for (const id of ids) {
+                    if (eligibleSet.has(String(id))) clearNeedsReview(ws, id);
                 }
             }
 
             const membershipChanged = previousMembers.length !== eligible.length
                 || previousMembers.some(id => !eligible.includes(id));
             let wasRebalanced = false;
-            if (membershipChanged || options.rebalance === true) {
+            if ((membershipChanged || options.rebalance === true) && !invalidAssignmentRemoved) {
                 wasRebalanced = rebalanceWorkshopSchedule(ws, eligible);
                 if (wasRebalanced) {
                     rosterChanged = true;

@@ -866,26 +866,34 @@ test('failed event-driven schedule publish is queued and cleared after a success
     const base = await getSsrpState({
         db: { get: async (_key, fallback) => ({ ...fallback, scheduleMessageId: legacyId, scheduleMessageIds: [legacyId] }), set: async () => true },
     }, guildId);
-    base.scheduleMessageId = legacyId;
-    base.scheduleMessageIds = [legacyId];
+    const partIds = buildSsrpScheduleMessages(base).map((_, index) =>
+        String(BigInt(legacyId) + BigInt(index)));
+    base.scheduleMessageId = partIds[0];
+    base.scheduleMessageIds = partIds;
     base.scheduleNeedsPublish = false;
 
     let storedState = JSON.parse(JSON.stringify(base));
     let shouldFail = true;
-    const message = {
-        id: legacyId,
+    const channelMessages = new Map(partIds.map((id, index) => [id, {
+        id,
+        author: { id: '99999999999999999' },
+        content: '**__JADWAL SSRP MINGGU INI__**',
         async edit() {
-            if (shouldFail) {
+            if (index === 0 && shouldFail) {
                 shouldFail = false;
                 throw new Error('temporary Discord API failure');
             }
             return this;
         },
-        async delete() {},
-    };
+        async delete() { channelMessages.delete(id); },
+    }]));
     const channel = {
         isTextBased: () => true,
-        messages: { fetch: async id => id === legacyId ? message : null },
+        messages: {
+            fetch: async query => typeof query === 'string'
+                ? channelMessages.get(query) || null
+                : channelMessages,
+        },
         async send() { throw new Error('unexpected schedule message creation'); },
     };
     const client = {

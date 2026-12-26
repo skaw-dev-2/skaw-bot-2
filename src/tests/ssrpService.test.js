@@ -11,6 +11,7 @@ import {
     getSsrpReminderMinutes,
     getSsrpState,
     getSsrpWeekInfo,
+    getSsrpScheduleWeekInfo,
     isEligibleSsrpMember,
     syncSsrpMemberInState,
     syncSsrpMembers,
@@ -51,6 +52,36 @@ test('week label uses Monday-start calendar week numbering', () => {
     assert.equal(info.year, 2026);
     assert.equal(info.startLabel, '21 Desember');
     assert.equal(info.endLabel, '27 Desember');
+});
+
+test('SSRP public schedule advances to the next Monday-Sunday period at Sunday 00:00 WIB', () => {
+    const sundayMidnightWib = new Date('2026-12-26T17:00:00.000Z');
+    const saturdayBefore = new Date('2026-12-26T16:59:00.000Z');
+    const mondayMidnightWib = new Date('2026-12-27T17:00:00.000Z');
+
+    const beforeRollover = getSsrpScheduleWeekInfo(saturdayBefore);
+    const atSundayRollover = getSsrpScheduleWeekInfo(sundayMidnightWib);
+    const afterMondayRollover = getSsrpScheduleWeekInfo(mondayMidnightWib);
+
+    assert.equal(beforeRollover.weekKey, '2026-12-21');
+    assert.equal(atSundayRollover.weekKey, '2026-12-28');
+    assert.equal(atSundayRollover.startLabel, '28 Desember');
+    assert.equal(atSundayRollover.endLabel, '3 Januari');
+    assert.equal(afterMondayRollover.weekKey, atSundayRollover.weekKey,
+        'Monday must keep the period already published on Sunday instead of publishing twice');
+});
+
+test('SSRP weekly schedule rendered on Sunday shows next-week dates and month rollover', async () => {
+    const state = await getSsrpState({
+        db: { get: async (_key, fallback) => fallback, set: async () => true },
+    }, 'guild-sunday-schedule-rollover');
+    const sundayMidnightWib = new Date('2026-12-26T17:00:00.000Z');
+    const allText = buildSsrpScheduleMessages(state, sundayMidnightWib).join('\\n\\n');
+
+    assert.ok(allText.includes('Periode: 28 Desember – 3 Januari'));
+    assert.ok(allText.includes('**Desember Senin (28)**'));
+    assert.ok(allText.includes('**Desember Kamis (31)**'));
+    assert.ok(allText.includes('**Januari Sabtu (2)**'));
 });
 
 test('only canonical LunarPride topic URLs are accepted', () => {

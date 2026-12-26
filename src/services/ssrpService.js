@@ -266,6 +266,15 @@ export function getSsrpWeekInfo(date = new Date()) {
         startDate: monday, endDate: sunday, startLabel: label(monday), endLabel: label(sunday),
     };
 }
+
+export function getSsrpScheduleWeekInfo(date = new Date()) {
+    const currentWeek = getSsrpWeekInfo(date);
+    // The next Monday-Sunday schedule is published at the start of Sunday (WIB),
+    // giving mechanics the upcoming week's dates one day before that period begins.
+    return currentWeek.weekday === 0
+        ? getSsrpWeekInfo(new Date(date.getTime() + 86400000))
+        : currentWeek;
+}
 function dateForWeekday(week, weekday) {
     return new Date(week.startDate.getTime() + ((weekday + 6) % 7) * 86400000);
 }
@@ -281,8 +290,8 @@ export function buildSsrpAllowedMentions(content) {
     return { users, roles, repliedUser: false };
 }
 
-export function buildSsrpScheduleMessages(state) {
-    const week = getSsrpWeekInfo();
+export function buildSsrpScheduleMessages(state, date = new Date()) {
+    const week = getSsrpScheduleWeekInfo(date);
     const active = state.workshops.filter(item => item.active).sort((a, b) => a.number - b.number);
     const announcementDayOrder = [4, 6, 1, 2, 3, 5, 0];
     const monthForDate = date => new Intl.DateTimeFormat('id-ID', {
@@ -529,7 +538,7 @@ export async function publishSsrpSchedule(client, guild, actorId = null, options
         latestState.scheduleMessageId = validId(messageIds[0]) || null;
         latestState.scheduleDesignVersion = 20;
         latestState.scheduleNeedsPublish = false;
-        latestState.lastAnnouncementWeekKey = getSsrpWeekInfo().weekKey;
+        latestState.lastAnnouncementWeekKey = getSsrpScheduleWeekInfo().weekKey;
         await writeState(client, guild.id, latestState, actorId);
     });
 
@@ -1784,6 +1793,16 @@ export async function processSsrpAutomation(client) {
                 state = await readState(client, guild.id);
             }
 
+            // Keep the public calendar current even when SSRP reminders are disabled.
+            // The Sunday 00:00 WIB rollover publishes the next Monday-Sunday period;
+            // the same week key is retained when Monday arrives, preventing a duplicate post.
+            if (state.scheduleMessageId && state.lastAnnouncementWeekKey !== getSsrpScheduleWeekInfo().weekKey) {
+                await publishSsrpSchedule(client, guild)
+                    .then(() => totals.published++)
+                    .catch(error => logger.warn('[SSRP] Weekly schedule refresh failed: ' + error.message));
+                state = await readState(client, guild.id);
+            }
+
             if (!state.enabled) continue;
             totals.guilds++;
             // Send due reminders first so a full member sync cannot delay the 15:00/18:00/21:00 slots.
@@ -1793,9 +1812,6 @@ export async function processSsrpAutomation(client) {
                 await syncSsrpMembers(client, guild, null, { rebalance: true }).catch(error => logger.warn('[SSRP] Member sync failed: ' + error.message));
                 state = await readState(client, guild.id);
                 totals.syncs++;
-            }
-            if (state.scheduleMessageId && state.lastAnnouncementWeekKey !== getSsrpWeekInfo().weekKey) {
-                await publishSsrpSchedule(client, guild).then(() => totals.published++).catch(error => logger.warn('[SSRP] Weekly schedule refresh failed: ' + error.message));
             }
         } catch (error) {
             totals.errors++;

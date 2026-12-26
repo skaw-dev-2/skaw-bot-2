@@ -179,14 +179,21 @@ test('weekly SSRP schedule is ordinary text with calendar emoji, quote rows and 
     }, 'guild-test');
     const messages = buildSsrpScheduleMessages(state);
     const allText = messages.join('\n\n');
+    const expectedDateLabel = day => {
+        const offset = (day + 6) % 7;
+        const date = new Date(getSsrpWeekInfo().startDate.getTime() + offset * 86400000);
+        const month = new Intl.DateTimeFormat('id-ID', { timeZone: 'UTC', month: 'long' }).format(date);
+        const dayName = { 1: 'Senin', 2: 'Selasa', 3: 'Rabu', 4: 'Kamis', 5: 'Jumat', 6: 'Sabtu', 0: 'Minggu' }[day];
+        return month + ' ' + dayName + ' (' + date.getUTCDate() + ')';
+    };
 
     assert.equal(messages.length, 2, 'the current weekly schedule is intentionally split into two readable messages');
     assert.ok(messages.every(message => message.length <= 1900), 'each text message stays safely below Discord limit');
     assert.ok(allText.includes('**__JADWAL SSRP MINGGU INI__**'));
     assert.match(allText, /MINGGU KE-\d+ .* \d{4}/);
-    assert.ok(allText.includes('> 🗓️ **Desember Kamis**: <@683855432199962757>'));
-    assert.ok(allText.includes('> 🗓️ **Desember Sabtu**: <@1523372605891936265>'));
-    assert.ok(allText.includes('> 🗓️ **Desember Senin**: <@1523372605891936265>/<@683855432199962757>'));
+    assert.ok(allText.includes('> 🗓️ **' + expectedDateLabel(4) + '**: **<@683855432199962757>**'));
+    assert.ok(allText.includes('> 🗓️ **' + expectedDateLabel(6) + '**: **<@1523372605891936265>**'));
+    assert.ok(allText.includes('> 🗓️ **' + expectedDateLabel(1) + '**: **<@1523372605891936265>**/**<@683855432199962757>**'));
     assert.ok(allText.includes('**__WORKSHOP 1 – Daerah Montgomery__**'));
     assert.ok(allText.includes('**__WORKSHOP 2 – Pom Idlewood__**'));
     assert.ok(allText.includes('Website: [StreetKing AutoWorks 1](https://forum.lunarpride.net/topic/53005-id2-workshop-streetking-auto-works-hugo_francisco/)'));
@@ -300,7 +307,7 @@ test('publishing ordinary SSRP text edits the legacy message and tracks addition
 
     assert.deepEqual(messageIds, storedState.scheduleMessageIds);
     assert.equal(storedState.scheduleMessageId, legacyId);
-    assert.equal(storedState.scheduleDesignVersion, 19);
+    assert.equal(storedState.scheduleDesignVersion, 20);
 });
 
 
@@ -475,7 +482,8 @@ test('a third eligible mechanic moves to the remaining SSRP day and leaves one p
         6: ['1523372605891936265'],
     });
     assert.ok(workshop.memberIds.includes(newMechanicId));
-    assert.ok(announcement.includes('**Desember Senin**: <@' + newMechanicId + '>'));
+    assert.ok(announcement.includes('**Desember Senin ('));
+    assert.ok(announcement.includes('**<@' + newMechanicId + '>**'));
     assert.ok(!announcement.includes('Menunggu penempatan hari'));
 });
 
@@ -543,10 +551,10 @@ test('a completed role assignment automatically refreshes the published SSRP sch
 
     assert.equal(result.rosterChanged, true);
     assert.equal(messageEdits.length, 1, 'the existing public schedule message should be edited automatically');
-    assert.ok(messageEdits[0].content.includes('**Desember Senin**:'));
-    assert.ok(messageEdits[0].content.includes('<@' + newMemberId + '>'));
+    assert.ok(messageEdits[0].content.includes('**Desember Senin ('));
+    assert.ok(messageEdits[0].content.includes('**<@' + newMemberId + '>**'));
     assert.ok(!messageEdits[0].content.includes('Menunggu penempatan hari'));
-    assert.ok(messageEdits[0].content.includes('<@' + newMemberId + '>'));
+    assert.ok(messageEdits[0].content.includes('**<@' + newMemberId + '>**'));
     assert.ok(sentMessages.length >= 1, 'the remaining announcement part is refreshed as well');
     assert.ok(storedState.workshops[0].memberIds.includes(newMemberId));
 });
@@ -658,8 +666,9 @@ test('bulk reconciliation fixes a three-person Monday pile-up even when an unrel
     assert.ok(updated.memberIds.includes(donz));
     assert.ok(updated.needsReview.length === 1, 'the unrelated historical record is preserved');
     const publicText = buildSsrpScheduleMessages(storedState).join('\n\n');
-    assert.ok(publicText.includes('**Desember Senin**: <@' + donz + '>'));
-    assert.ok(!publicText.includes('**Desember Senin**: <@' + kevin + '>'));
+    assert.ok(publicText.includes('**Desember Senin ('));
+    assert.ok(publicText.includes('**<@' + donz + '>**'));
+    assert.ok(!publicText.includes('**<@' + kevin + '>**'));
 });
 
 

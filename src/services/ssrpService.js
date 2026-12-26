@@ -291,7 +291,7 @@ export function buildSsrpScheduleMessages(state) {
     }).format(date);
     const dateLabel = day => {
         const date = dateForWeekday(week, day);
-        return monthForDate(date) + ' ' + DAYS[day];
+        return monthForDate(date) + ' ' + DAYS[day] + ' (' + date.getUTCDate() + ')';
     };
 
     const sections = [
@@ -317,7 +317,8 @@ export function buildSsrpScheduleMessages(state) {
                 // Break very large rosters into readable quote lines without producing
                 // a single line that approaches Discord's 2,000-character message limit.
                 for (let index = 0; index < ids.length; index += 8) {
-                    const mentions = ids.slice(index, index + 8).map(id => '<@' + id + '>').join('/');
+                    const mentions = ids.slice(index, index + 8)
+                        .map(id => '**<@' + id + '>**').join('/');
                     lines.push('> 🗓️ **' + dateLabel(day) + '**: ' + mentions);
                 }
                 continue;
@@ -526,7 +527,7 @@ export async function publishSsrpSchedule(client, guild, actorId = null, options
         const latestState = await readState(client, guild.id);
         latestState.scheduleMessageIds = [...new Set(messageIds.map(validId).filter(Boolean))];
         latestState.scheduleMessageId = validId(messageIds[0]) || null;
-        latestState.scheduleDesignVersion = 19;
+        latestState.scheduleDesignVersion = 20;
         latestState.scheduleNeedsPublish = false;
         latestState.lastAnnouncementWeekKey = getSsrpWeekInfo().weekKey;
         await writeState(client, guild.id, latestState, actorId);
@@ -1742,9 +1743,9 @@ export async function processSsrpAutomation(client) {
         try {
             let state = await readState(client, guild.id);
 
-            // Re-render existing announcement once after workshop numbers/order are corrected.
-            if (state.scheduleMessageId && state.scheduleDesignVersion < 19) {
-                await publishSsrpSchedule(client, guild, null, { recreate: true });
+            // Re-render existing announcement once when the public schedule format changes.
+            if (state.scheduleMessageId && state.scheduleDesignVersion < 20) {
+                await publishSsrpSchedule(client, guild);
                 state = await readState(client, guild.id);
             }
 

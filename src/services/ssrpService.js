@@ -495,9 +495,14 @@ export async function publishSsrpSchedule(client, guild, actorId = null, options
 
         messageIds.push(message.id);
         trackedIds[index] = message.id;
-        state.scheduleMessageIds = [...new Set(trackedIds.filter(Boolean))];
-        state.scheduleMessageId = messageIds[0] || null;
-        await writeState(client, guild.id, state, actorId);
+        // Persist only the schedule-message pointers into the latest database state.
+        // Never write the stale workshop snapshot captured before Discord network calls.
+        await withLock(guild.id, async () => {
+            const latestState = await readState(client, guild.id);
+            latestState.scheduleMessageIds = [...new Set(trackedIds.map(validId).filter(Boolean))];
+            latestState.scheduleMessageId = validId(messageIds[0]) || null;
+            await writeState(client, guild.id, latestState, actorId);
+        });
     }
 
     // When migrating legacy schedule posts, replace them with fresh messages so
@@ -515,12 +520,17 @@ export async function publishSsrpSchedule(client, guild, actorId = null, options
         if (staleMessage) await staleMessage.delete().catch(() => null);
     }
 
-    state.scheduleMessageIds = messageIds;
-    state.scheduleMessageId = messageIds[0] || null;
-    state.scheduleDesignVersion = 19;
-    state.scheduleNeedsPublish = false;
-    state.lastAnnouncementWeekKey = getSsrpWeekInfo().weekKey;
-    await writeState(client, guild.id, state, actorId);
+    // Merge the completed publish metadata with the latest state as well.
+    // Concurrent workshop edits/syncs must survive schedule publication.
+    await withLock(guild.id, async () => {
+        const latestState = await readState(client, guild.id);
+        latestState.scheduleMessageIds = [...new Set(messageIds.map(validId).filter(Boolean))];
+        latestState.scheduleMessageId = validId(messageIds[0]) || null;
+        latestState.scheduleDesignVersion = 19;
+        latestState.scheduleNeedsPublish = false;
+        latestState.lastAnnouncementWeekKey = getSsrpWeekInfo().weekKey;
+        await writeState(client, guild.id, latestState, actorId);
+    });
 
     // Remove orphaned copies left by previous concurrent publishes or older layouts.
     // Only messages authored by this bot and matching an SSRP announcement signature

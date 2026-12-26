@@ -304,6 +304,103 @@ test('publishing ordinary SSRP text edits the legacy message and tracks addition
 });
 
 
+test('publishing a schedule preserves a workshop added while Discord publishing is in flight', async () => {
+    const guildId = 'guild-publish-preserves-concurrent-workshop';
+    const legacyId = '12345678901234567';
+    const botId = '99999999999999999';
+    const base = await getSsrpState({
+        db: {
+            get: async (_key, fallback) => ({ ...fallback, scheduleMessageId: legacyId, scheduleMessageIds: [legacyId] }),
+            set: async () => true,
+        },
+    }, guildId);
+    base.scheduleMessageId = legacyId;
+    base.scheduleMessageIds = [legacyId];
+
+    let storedState = JSON.parse(JSON.stringify(base));
+    const workshopZero = {
+        ...base.workshops[0],
+        id: 'ws-concurrent-zero',
+        number: 0,
+        code: 'WS 0',
+        name: 'StreetKing AutoWorks 0',
+        location: 'Rodeo',
+        schedule: { 1: ['1551364940244455551'], 4: ['1551364940244455551'], 6: ['1551364940244455551'] },
+        active: true,
+    };
+    let injected = false;
+    const channelMessages = new Map();
+    const legacyMessage = {
+        id: legacyId,
+        author: { id: botId, bot: true },
+        content: '**__JADWAL SSRP MINGGU INI__**',
+        async edit(payload) {
+            this.content = payload.content;
+            if (!injected) {
+                injected = true;
+                // Simulate saveWorkshop committing after publish read its initial snapshot.
+                const latest = JSON.parse(JSON.stringify(storedState));
+                latest.workshops.push(workshopZero);
+                storedState = latest;
+            }
+            return this;
+        },
+        async delete() { channelMessages.delete(this.id); },
+    };
+    channelMessages.set(legacyId, legacyMessage);
+
+    let nextMessageNumber = 0;
+    const channel = {
+        isTextBased: () => true,
+        messages: {
+            fetch: async query => typeof query === 'string'
+                ? channelMessages.get(query) || null
+                : new Map(channelMessages),
+        },
+        async send(payload) {
+            nextMessageNumber++;
+            const id = '2234567890123456' + String(nextMessageNumber);
+            const message = {
+                id,
+                author: { id: botId, bot: true },
+                content: payload.content,
+                embeds: [],
+                async edit(nextPayload) {
+                    this.content = nextPayload.content;
+                    this.embeds = nextPayload.embeds || [];
+                    return this;
+                },
+                async delete() { channelMessages.delete(this.id); },
+            };
+            channelMessages.set(id, message);
+            return message;
+        },
+    };
+    const client = {
+        user: { id: botId },
+        db: {
+            get: async (_key, fallback) => storedState || fallback,
+            set: async (_key, value) => {
+                storedState = JSON.parse(JSON.stringify(value));
+                return true;
+            },
+        },
+    };
+    const guild = {
+        id: guildId,
+        channels: { fetch: async () => channel },
+    };
+
+    await publishSsrpSchedule(client, guild);
+    assert.ok(storedState.workshops.some(item => item.id === workshopZero.id),
+        'the concurrent WS 0 record must not be overwritten by a stale publish snapshot');
+
+    await publishSsrpSchedule(client, guild);
+    const publishedText = [...channelMessages.values()].map(message => message.content).join('\n\n');
+    assert.ok(publishedText.includes('**__WORKSHOP 0 – Daerah Rodeo__**'),
+        'the next refresh must render the preserved WS 0 workshop');
+});
+
 function makeSsrpMember(userId, workshopRoleId, roleIds = []) {
     return {
         id: userId,

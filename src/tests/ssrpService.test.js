@@ -541,7 +541,7 @@ test('bulk reconciliation fixes a three-person Monday pile-up even when an unrel
 
 
 
-test('bulk reconciliation removes invalid-role assignees from active schedule and balances eligible mechanics', async () => {
+test('bulk reconciliation removes invalid-role assignees without silently reassigning the remaining roster', async () => {
     const guildId = 'guild-invalid-assignee-recovery';
     const state = await getSsrpState({
         db: { get: async (_key, fallback) => fallback, set: async () => true },
@@ -588,10 +588,10 @@ test('bulk reconciliation removes invalid-role assignees from active schedule an
 
     assert.equal(result.rosterChanged, true);
     assert.deepEqual(updated.schedule, {
-        1: [donz],
+        1: [kevin, eugene, donz],
         4: [eugene],
         6: [kevin],
-    });
+    }, 'the stale user is removed but all other employees retain their current assignments for Management review');
     assert.ok(updated.needsReview.some(item => item.userId === invalid));
     assert.ok(result.workshopDiagnostics[0].incompleteWorkshopRoleMembers.some(item => item.name === invalid && item.missingRoles.includes('Company Staff | SKAW')));
 });

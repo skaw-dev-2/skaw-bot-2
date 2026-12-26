@@ -355,11 +355,11 @@ export function buildSsrpScheduleMessages(state, date = new Date()) {
         '# 📢 │ PEMBERITAHUAN LAPORAN ACTIVITY ROLEPLAY WORKSHOP',
         '',
         '**__CATATAN PENTING__**:',
-        '• Setiap pegawai workshop WAJIB SSRP sesuai jadwal yang sudah ditentukan.',
-        '• Sebelum upload SSRP ke forum, WAJIB melapor ke General Workshop masing-masing untuk dicek kebenarannya.',
-        '• Jangan asal upload! Jika SSRP tidak dikoreksi atau tidak sesuai, akan dikenakan **WARN.**',
-        '• Jangan melakukan FAKE SSRP, SSRP wajib mengambil teks sesuai dari chatlog dan sesuai aktivitas visualnya.',
-        '• Pastikan SSRP dibuat dengan benar dan mengikuti format roleplay yang berlaku.',
+        '**:small_orange_diamond:** Setiap pegawai workshop WAJIB SSRP sesuai jadwal yang sudah ditentukan.',
+        '**:small_orange_diamond:** Sebelum upload SSRP ke forum, WAJIB melapor ke General Workshop masing-masing untuk dicek kebenarannya.',
+        '**:small_orange_diamond:** Jangan asal upload! Jika SSRP tidak dikoreksi atau tidak sesuai, akan dikenakan **WARN.**',
+        '**:small_orange_diamond:** Jangan melakukan FAKE SSRP, SSRP wajib mengambil teks sesuai dari chatlog dan sesuai aktivitas visualnya.',
+        '**:small_orange_diamond:** Pastikan SSRP dibuat dengan benar dan mengikuti format roleplay yang berlaku.',
         '',
         '*Ingat dan patuhi jadwal masing-masing!*',
         '*Tertib, rapi, dan sesuai prosedur.*',
@@ -536,7 +536,7 @@ export async function publishSsrpSchedule(client, guild, actorId = null, options
         const latestState = await readState(client, guild.id);
         latestState.scheduleMessageIds = [...new Set(messageIds.map(validId).filter(Boolean))];
         latestState.scheduleMessageId = validId(messageIds[0]) || null;
-        latestState.scheduleDesignVersion = 20;
+        latestState.scheduleDesignVersion = 21;
         latestState.scheduleNeedsPublish = false;
         latestState.lastAnnouncementWeekKey = getSsrpScheduleWeekInfo().weekKey;
         await writeState(client, guild.id, latestState, actorId);
@@ -1753,7 +1753,7 @@ export async function processSsrpAutomation(client) {
             let state = await readState(client, guild.id);
 
             // Re-render existing announcement once when the public schedule format changes.
-            if (state.scheduleMessageId && state.scheduleDesignVersion < 20) {
+            if (state.scheduleMessageId && state.scheduleDesignVersion < 21) {
                 await publishSsrpSchedule(client, guild);
                 state = await readState(client, guild.id);
             }

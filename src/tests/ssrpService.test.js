@@ -251,16 +251,18 @@ test('legacy SSRP announcement message id is retained when migrating to multiple
     assert.deepEqual(state.scheduleMessageIds, [legacyId]);
 });
 
-test('important SSRP notes keep clean bullet dots in ordinary text', async () => {
+test('important SSRP notes use the Discord small orange diamond emoji for all five points', async () => {
     const state = await getSsrpState({
         db: { get: async (_key, fallback) => fallback, set: async () => true },
     }, 'guild-test');
     const allText = buildSsrpScheduleMessages(state).join('\n\n');
     const marker = '**__CATATAN PENTING__**';
     const notes = allText.slice(allText.indexOf(marker));
-    const noteLines = notes.split('\n').filter(line => line.startsWith('• '));
+    const noteLines = notes.split('\n').filter(line => line.startsWith('**:small_orange_diamond:** '));
     assert.equal(noteLines.length, 5);
-    assert.ok(!notes.includes('🔸'));
+    assert.ok(!notes.includes('• '), 'old bullet characters must not remain in the important notes');
+    assert.ok(notes.includes('**:small_orange_diamond:** Setiap pegawai workshop WAJIB SSRP sesuai jadwal yang sudah ditentukan.'));
+    assert.ok(notes.includes('**:small_orange_diamond:** Pastikan SSRP dibuat dengan benar dan mengikuti format roleplay yang berlaku.'));
 });
 
 
@@ -338,7 +340,7 @@ test('publishing ordinary SSRP text edits the legacy message and tracks addition
 
     assert.deepEqual(messageIds, storedState.scheduleMessageIds);
     assert.equal(storedState.scheduleMessageId, legacyId);
-    assert.equal(storedState.scheduleDesignVersion, 20);
+    assert.equal(storedState.scheduleDesignVersion, 21);
 });
 
 

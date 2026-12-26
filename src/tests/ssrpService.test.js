@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
     buildSsrpScheduleMessages,
+    buildSsrpAllowedMentions,
     buildSsrpScheduleForRoster,
     handleSsrpMemberUpdate,
     handleSsrpMemberLeave,
@@ -153,6 +154,24 @@ test('SSRP submission history is preserved beyond the old 1,000-record threshold
     assert.equal(state.submissions.at(-1).id, 'submission-1204');
 });
 
+
+
+test('SSRP schedule allow-lists only user and role mentions present in the generated text', () => {
+    const userA = '1157826420844793866';
+    const userB = '1240984462976876610';
+    const role = '1414623229288513586';
+    const allowed = buildSsrpAllowedMentions(
+        '<@' + userA + '> <@!' + userB + '> <@&' + role + '> <@' + userA + '> @everyone @here'
+    );
+
+    assert.deepEqual(allowed, {
+        users: [userA, userB],
+        roles: [role],
+        repliedUser: false,
+    });
+    assert.ok(!Object.hasOwn(allowed, 'parse'), 'explicit allow-lists must be used instead of disabling all mentions');
+});
+
 test('weekly SSRP schedule is ordinary text with calendar emoji, quote rows and workshop links', async () => {
     const state = await getSsrpState({
         db: { get: async (_key, fallback) => fallback, set: async () => true },
@@ -273,9 +292,14 @@ test('publishing ordinary SSRP text edits the legacy message and tracks addition
     assert.deepEqual(editedPayloads[0].embeds, []);
     assert.equal(sentPayloads.length, expectedParts.length - 1);
     assert.ok(sentPayloads.every(payload => typeof payload.content === 'string' && payload.embeds.length === 0));
+    assert.ok(sentPayloads.every(payload => Array.isArray(payload.allowedMentions.users)
+        && Array.isArray(payload.allowedMentions.roles)
+        && payload.flags === 4096), 'new schedule parts parse known mentions without push/desktop notifications');
+    assert.ok(editedPayloads[0].allowedMentions.users.length > 0, 'edited legacy schedule messages must parse user mentions');
+
     assert.deepEqual(messageIds, storedState.scheduleMessageIds);
     assert.equal(storedState.scheduleMessageId, legacyId);
-    assert.equal(storedState.scheduleDesignVersion, 18);
+    assert.equal(storedState.scheduleDesignVersion, 19);
 });
 
 

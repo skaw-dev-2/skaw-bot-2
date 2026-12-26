@@ -270,6 +270,15 @@ function dateForWeekday(week, weekday) {
 function formatDayDate(date) {
     return new Intl.DateTimeFormat('id-ID', { timeZone: 'UTC', day: 'numeric', month: 'long' }).format(date);
 }
+export function buildSsrpAllowedMentions(content) {
+    const text = String(content || '');
+    const users = [...new Set([...text.matchAll(/<@!?(\d+)>/g)]
+        .map(match => validId(match[1])).filter(Boolean))].slice(0, 100);
+    const roles = [...new Set([...text.matchAll(/<@&(\d+)>/g)]
+        .map(match => validId(match[1])).filter(Boolean))].slice(0, 100);
+    return { users, roles, repliedUser: false };
+}
+
 export function buildSsrpScheduleMessages(state) {
     const week = getSsrpWeekInfo();
     const active = state.workshops.filter(item => item.active).sort((a, b) => a.number - b.number);
@@ -443,7 +452,7 @@ async function removeOrphanedSsrpScheduleMessages(channel, client, keepIds) {
     return deleted;
 }
 
-export async function publishSsrpSchedule(client, guild, actorId = null) {
+export async function publishSsrpSchedule(client, guild, actorId = null, options = {}) {
     return withPublishLock(guild.id, async () => {
     const state = await readState(client, guild.id);
     const channel = await guild.channels.fetch(state.scheduleChannelId).catch(() => null);
@@ -452,10 +461,11 @@ export async function publishSsrpSchedule(client, guild, actorId = null) {
     }
 
     const contents = buildSsrpScheduleMessages(state);
-    const existingIds = [...new Set([
+    const previousIds = [...new Set([
         ...(Array.isArray(state.scheduleMessageIds) ? state.scheduleMessageIds : []),
         state.scheduleMessageId,
     ].map(validId).filter(Boolean))];
+    const existingIds = options.recreate === true ? [] : [...previousIds];
     const trackedIds = [...existingIds];
     const messageIds = [];
 
@@ -469,7 +479,10 @@ export async function publishSsrpSchedule(client, guild, actorId = null) {
             content,
             embeds: [],
             components: [],
-            allowedMentions: { parse: [] },
+            allowedMentions: buildSsrpAllowedMentions(content),
+            // Set once when a message is created; Discord keeps this flag on later edits.
+            // Users/roles are still parsed and displayed, but push/desktop notifications are suppressed.
+            ...(!message ? { flags: MessageFlags.SuppressNotifications } : {}),
         };
 
         if (message) {
@@ -485,6 +498,15 @@ export async function publishSsrpSchedule(client, guild, actorId = null) {
         await writeState(client, guild.id, state, actorId);
     }
 
+    // When migrating legacy schedule posts, replace them with fresh messages so
+    // they receive SUPPRESS_NOTIFICATIONS at creation time, then remove the old copies.
+    if (options.recreate === true) {
+        for (const oldId of previousIds) {
+            const oldMessage = await channel.messages.fetch(oldId).catch(() => null);
+            if (oldMessage) await oldMessage.delete().catch(() => null);
+        }
+    }
+
     // Remove obsolete overflow messages if the new announcement is shorter.
     for (const staleId of trackedIds.slice(contents.length)) {
         const staleMessage = await channel.messages.fetch(staleId).catch(() => null);
@@ -493,7 +515,7 @@ export async function publishSsrpSchedule(client, guild, actorId = null) {
 
     state.scheduleMessageIds = messageIds;
     state.scheduleMessageId = messageIds[0] || null;
-    state.scheduleDesignVersion = 18;
+    state.scheduleDesignVersion = 19;
     state.lastAnnouncementWeekKey = getSsrpWeekInfo().weekKey;
     await writeState(client, guild.id, state, actorId);
 
@@ -1696,8 +1718,8 @@ export async function processSsrpAutomation(client) {
             let state = await readState(client, guild.id);
 
             // Re-render existing announcement once after workshop numbers/order are corrected.
-            if (state.scheduleMessageId && state.scheduleDesignVersion < 18) {
-                await publishSsrpSchedule(client, guild);
+            if (state.scheduleMessageId && state.scheduleDesignVersion < 19) {
+                await publishSsrpSchedule(client, guild, null, { recreate: true });
                 state = await readState(client, guild.id);
             }
 

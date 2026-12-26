@@ -221,7 +221,7 @@ test('weekly SSRP schedule is one Components V2 message with calendar emoji, quo
     };
 
     assert.equal(messages.length, 1, 'the complete schedule and notes must remain one Discord message');
-    assert.ok(messages[0].length <= 6000, 'the full schedule must stay within the Components V2 message text limit');
+    assert.ok(messages[0].length <= 4000, 'the full schedule must stay within the Components V2 combined text limit');
     const workshopEightIndex = allText.indexOf('**__WORKSHOP 8 – Daerah Dragon Lot__**');
     const notesIndex = allText.indexOf('#NOTE : Jadwal Bisa Berganti Kapan saja.');
     assert.ok(workshopEightIndex >= 0 && notesIndex > workshopEightIndex,
@@ -247,12 +247,11 @@ test('weekly SSRP schedule is one Components V2 message with calendar emoji, quo
 });
 
 
-test('Components V2 splits long schedule text across display components without losing text', () => {
-    const source = 'A'.repeat(3990) + '\n' + 'B'.repeat(500);
+test('Components V2 keeps schedule text in one display and enforces the 4,000-character limit', () => {
+    const source = 'A'.repeat(4000);
     const displays = buildSsrpScheduleTextDisplayComponents(source);
-    assert.equal(displays.length, 2);
-    assert.ok(displays.every(component => component.type === 10 && component.content.length <= 4000));
-    assert.equal(displays.map(component => component.content).join(''), source);
+    assert.deepEqual(displays, [{ type: 10, content: source }]);
+    assert.throws(() => buildSsrpScheduleTextDisplayComponents('A'.repeat(4001)), /4.000 karakter/);
 });
 
 test('legacy SSRP announcement message id is retained when converting to one Components V2 message', async () => {
@@ -345,7 +344,7 @@ test('publishing SSRP converts the legacy schedule into one Components V2 messag
     const messageIds = await publishSsrpSchedule(client, guild);
 
     assert.equal(editedPayloads.length, 1, 'the legacy schedule message should be converted in-place');
-    assert.equal(editedPayloads[0].content, '');
+    assert.equal(editedPayloads[0].content, null);
     assert.deepEqual(editedPayloads[0].embeds, []);
     assert.equal(editedPayloads[0].flags, MessageFlags.IsComponentsV2);
     assert.equal(editedPayloads[0].components.map(component => component.content).join(''), expectedParts[0]);

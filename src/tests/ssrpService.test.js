@@ -532,6 +532,7 @@ test('bulk reconciliation fixes a three-person Monday pile-up even when an unrel
         4: [eugene],
         6: [kevin],
     });
+    assert.deepEqual(result.workshopDiagnostics[0].scheduledAssignments['1'].map(item => item.userId), [donz]);
     assert.ok(updated.memberIds.includes(donz));
     assert.ok(updated.needsReview.length === 1, 'the unrelated historical record is preserved');
     const publicText = buildSsrpScheduleMessages(storedState).join('\n\n');
@@ -659,7 +660,7 @@ test('startup automation reconciles a three-person WS 1 roster even without a st
     const updated = storedState.workshops.find(item => item.id === workshop.id);
 
     assert.equal(result.errors, 0);
-    assert.equal(storedState.rosterAllocationVersion, 5);
+    assert.equal(storedState.rosterAllocationVersion, 6);
     assert.ok(storedState.scheduleMessageIds.length > 0);
     assert.ok(startupMessages.size > 0);
     assert.deepEqual(updated.schedule, {

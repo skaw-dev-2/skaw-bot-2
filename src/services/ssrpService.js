@@ -518,7 +518,7 @@ export async function publishSsrpSchedule(client, guild, actorId = null, options
         const latestState = await readState(client, guild.id);
         latestState.scheduleMessageIds = [...new Set(messageIds.map(validId).filter(Boolean))];
         latestState.scheduleMessageId = validId(messageIds[0]) || null;
-        latestState.scheduleDesignVersion = 22;
+        latestState.scheduleDesignVersion = 23;
         latestState.scheduleNeedsPublish = false;
         latestState.lastAnnouncementWeekKey = getSsrpScheduleWeekInfo().weekKey;
         await writeState(client, guild.id, latestState, actorId);
@@ -1735,7 +1735,7 @@ export async function processSsrpAutomation(client) {
             let state = await readState(client, guild.id);
 
             // Re-render existing announcement once when the public schedule format changes.
-            if (state.scheduleMessageId && state.scheduleDesignVersion < 22) {
+            if (state.scheduleMessageId && state.scheduleDesignVersion < 23) {
                 await publishSsrpSchedule(client, guild);
                 state = await readState(client, guild.id);
             }

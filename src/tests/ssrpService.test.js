@@ -12,12 +12,15 @@ import {
     refreshScheduleIfPublished,
     getSsrpReminderMinutes,
     getSsrpState,
+    buildSsrpReminderTrackingEmbed,
     getSsrpWeekInfo,
     getSsrpScheduleWeekInfo,
     isEligibleSsrpMember,
     syncSsrpMemberInState,
     syncSsrpMembers,
     processSsrpAutomation,
+    processSsrpReminders,
+    SSRP,
     isValidLunarPrideUrl,
     parseSsrpScheduleInput,
     parseSsrpWorkshopNumber,
@@ -29,6 +32,124 @@ test('SSRP reminder default runs at 15:00, 18:00 and 21:00 WIB', () => {
 
 test('SSRP reminder schedule never crosses midnight', () => {
     assert.deepEqual(getSsrpReminderMinutes({ startMinute: 21 * 60, intervalMinutes: 180 }), [1260]);
+});
+
+
+test('SSRP reminder delivery tracking records sent, failed and skipped mechanics and is idempotent per slot', async () => {
+    const guildId = 'guild-reminder-delivery-tracking';
+    const state = await getSsrpState({
+        db: { get: async (_key, fallback) => fallback, set: async () => true },
+    }, guildId);
+    const workshop = state.workshops[0];
+    for (const other of state.workshops.slice(1)) other.active = false;
+
+    const sentId = '33333333333333333';
+    const failedId = '44444444444444444';
+    const completedId = '55555555555555555';
+    const ineligibleId = '66666666666666666';
+    const ids = [sentId, failedId, completedId, ineligibleId];
+    workshop.memberIds = ids;
+    workshop.schedule = { 6: ids };
+    state.enabled = true;
+    state.reminders = { startMinute: 900, intervalMinutes: 180 };
+
+    const now = new Date('2026-12-26T08:00:00.000Z'); // Sabtu, 15:00 WIB
+    const dateKey = getSsrpWeekInfo(now).dateKey;
+    state.submissions.push({
+        id: 'completed-test',
+        workshopId: workshop.id,
+        submitterId: completedId,
+        scheduleDate: dateKey,
+        status: 'completed',
+    });
+
+    let storedState = JSON.parse(JSON.stringify(state));
+    const sentTo = [];
+    const managementMessages = [];
+    const members = new Map();
+    const sentMember = makeSsrpMember(sentId, workshop.roleId);
+    sentMember.displayName = 'Mechanic Sent';
+    sentMember.user.username = 'mechanic_sent';
+    sentMember.send = async () => { sentTo.push(sentId); };
+    members.set(sentId, sentMember);
+
+    const failedMember = makeSsrpMember(failedId, workshop.roleId);
+    failedMember.displayName = 'Mechanic Failed';
+    failedMember.user.username = 'mechanic_failed';
+    failedMember.send = async () => { throw new Error('Cannot send messages to this user'); };
+    members.set(failedId, failedMember);
+
+    const completedMember = makeSsrpMember(completedId, workshop.roleId);
+    completedMember.displayName = 'Mechanic Completed';
+    completedMember.user.username = 'mechanic_completed';
+    completedMember.send = async () => { throw new Error('completed mechanic must not receive a reminder'); };
+    members.set(completedId, completedMember);
+
+    const ineligibleMember = {
+        id: ineligibleId,
+        displayName: 'Mechanic Ineligible',
+        user: { id: ineligibleId, bot: false, username: 'mechanic_ineligible' },
+        roles: { cache: new Set(['1564660065783390371', workshop.roleId]) },
+        send: async () => { throw new Error('ineligible mechanic must not receive a reminder'); },
+    };
+    members.set(ineligibleId, ineligibleMember);
+
+    const managementChannel = {
+        isTextBased: () => true,
+        send: async payload => { managementMessages.push(payload); },
+    };
+    const guild = {
+        id: guildId,
+        members: {
+            cache: members,
+            fetch: async id => members.get(id) || null,
+        },
+        channels: {
+            fetch: async id => id === SSRP.managementMonitorChannelId ? managementChannel : null,
+        },
+    };
+    const client = {
+        db: {
+            get: async (_key, fallback) => storedState || fallback,
+            set: async (_key, value) => {
+                storedState = JSON.parse(JSON.stringify(value));
+                return true;
+            },
+        },
+    };
+
+    const first = await processSsrpReminders(client, guild, now);
+    assert.deepEqual(first, {
+        scheduled: 4, sent: 1, failed: 1, skipped: 2, alreadyProcessed: 0,
+    });
+    assert.deepEqual(sentTo, [sentId]);
+
+    const statuses = Object.fromEntries(storedState.reminderHistory.map(item => [item.userId, item.status]));
+    assert.equal(statuses[sentId], 'sent');
+    assert.equal(statuses[failedId], 'failed');
+    assert.equal(statuses[completedId], 'skipped-completed');
+    assert.equal(statuses[ineligibleId], 'skipped-ineligible');
+    assert.ok(storedState.reminderHistory.find(item => item.userId === failedId).error.includes('Cannot send messages'));
+    assert.ok(storedState.reminderHistory.find(item => item.userId === ineligibleId).reason.includes('Mechanic Division'));
+    assert.equal(managementMessages.length, 2, 'Management should be notified about failed DM and ineligible roster');
+
+    const second = await processSsrpReminders(client, guild, now);
+    assert.deepEqual(second, {
+        scheduled: 4, sent: 0, failed: 0, skipped: 0, alreadyProcessed: 4,
+    });
+    assert.equal(sentTo.length, 1, 'the same reminder slot must not DM a mechanic twice');
+    assert.equal(storedState.reminderHistory.length, 4, 'one persistent tracking row is stored per mechanic and reminder slot');
+
+    const tracking = buildSsrpReminderTrackingEmbed(storedState, now);
+    assert.ok(tracking.data.title.includes('REMINDER DELIVERY TRACKING'));
+    assert.ok(tracking.data.description.includes('Mechanic Sent'));
+    assert.ok(tracking.data.description.includes('SENT'));
+    assert.ok(tracking.data.description.includes('Mechanic Failed'));
+    assert.ok(tracking.data.description.includes('FAILED'));
+    assert.ok(tracking.data.description.includes('Mechanic Completed'));
+    assert.ok(tracking.data.description.includes('COMPLETED'));
+    assert.ok(tracking.data.description.includes('Mechanic Ineligible'));
+    assert.ok(tracking.data.description.includes('SKIPPED'));
 });
 
 test('SSRP schedule parser accepts Indonesian weekdays and multiple members', () => {

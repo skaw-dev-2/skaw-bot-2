@@ -882,73 +882,138 @@ function reminderText(member, ws) {
         '', 'Terima kasih atas perhatian dan kerja samanya!', '', '*SKAW GROUP — MECHANIC DIVISION*',
     ].join('\n');
 }
-async function processReminders(client, guild, now) {
+function upsertReminderHistory(state, entry) {
+    if (!Array.isArray(state.reminderHistory)) state.reminderHistory = [];
+    const index = state.reminderHistory.findIndex(item => item.key === entry.key);
+    if (index >= 0) {
+        state.reminderHistory[index] = { ...state.reminderHistory[index], ...entry };
+    } else {
+        state.reminderHistory.push(entry);
+    }
+    state.reminderHistory = state.reminderHistory.slice(-2000);
+}
+
+export async function processSsrpReminders(client, guild, now = new Date()) {
     const clock = localClock(now);
-    const dueMinute = getSsrpReminderMinutes((await readState(client, guild.id)).reminders)
+    const reminderState = await readState(client, guild.id);
+    const dueMinute = getSsrpReminderMinutes(reminderState.reminders)
         .find(value => clock.minute >= value && clock.minute <= value + 5);
-    if (dueMinute === undefined) return;
+    const summary = { scheduled: 0, sent: 0, failed: 0, skipped: 0, alreadyProcessed: 0 };
+    if (dueMinute === undefined) return summary;
+
     const week = getSsrpWeekInfo(now);
-    const initial = await readState(client, guild.id);
-    const dueAssignments = initial.workshops.filter(ws => ws.active)
+    const dueAssignments = reminderState.workshops.filter(ws => ws.active)
         .filter(ws => (ws.schedule[String(clock.weekday)] || []).length)
-        .flatMap(ws => (ws.schedule[String(clock.weekday)] || []).map(userId => ({ workshopId: ws.id, userId })));
+        .flatMap(ws => (ws.schedule[String(clock.weekday)] || []).map(userId => ({
+            workshopId: ws.id,
+            workshopCode: ws.code,
+            workshopName: ws.name,
+            location: ws.location,
+            userId,
+        })));
+    summary.scheduled = dueAssignments.length;
 
     for (const assignment of dueAssignments) {
         const key = week.dateKey + ':' + assignment.workshopId + ':' + assignment.userId + ':' + dueMinute;
-        const prepared = await withLock(guild.id, async () => {
-            const state = await readState(client, guild.id);
-            const ws = state.workshops.find(item => item.id === assignment.workshopId && item.active);
-            if (!ws || !(ws.schedule[String(clock.weekday)] || []).includes(assignment.userId)) return { skip: true };
-            const previous = state.reminderAttempts[key];
-            if (previous && !(previous.status === 'attempting' && Date.now() - Number(previous.at || 0) > 2 * 60 * 1000)) return { skip: true };
-            if (scheduleComplete(state, ws.id, assignment.userId, week.dateKey)) {
-                state.reminderAttempts[key] = { status: 'skipped-completed', at: Date.now() };
-                await writeState(client, guild.id, state);
-                return { skip: true };
-            }
-            state.reminderAttempts[key] = { status: 'attempting', at: Date.now() };
-            await writeState(client, guild.id, state);
-            return { workshop: { ...ws }, stateEnabled: state.enabled };
-        });
-        if (prepared.skip || !prepared.stateEnabled) continue;
-
         const member = guild.members.cache.get(assignment.userId)
             || await guild.members.fetch(assignment.userId).catch(() => null);
-        if (!isEligibleSsrpMember(member, prepared.workshop.roleId)) {
-            await withLock(guild.id, async () => {
-                const state = await readState(client, guild.id);
-                state.reminderAttempts[key] = { status: 'skipped-ineligible', at: Date.now() };
-                const ws = state.workshops.find(item => item.id === assignment.workshopId);
-                if (ws) addNeedsReview(ws, assignment.userId, 'Jadwal tidak valid karena role wajib tidak lengkap.');
-                state.reminderHistory.push({
-                    key, date: week.dateKey, workshopId: assignment.workshopId,
-                    userId: assignment.userId, minute: dueMinute, status: 'skipped-ineligible',
-                    at: new Date().toISOString(),
+        const memberName = clean(member?.displayName || member?.user?.globalName || member?.user?.username, 80);
+        const prepared = await withLock(guild.id, async () => {
+            const state = await readState(client, guild.id);
+            const ws = state.workshops.find(item => item.id === assignment.workshopId);
+            const previous = state.reminderAttempts[key];
+            const canRetryStaleAttempt = previous?.status === 'attempting'
+                && Date.now() - Number(previous.at || 0) > 2 * 60 * 1000;
+            if (previous && !canRetryStaleAttempt) return { skip: true, alreadyProcessed: true };
+
+            const baseEvent = {
+                key,
+                date: week.dateKey,
+                workshopId: assignment.workshopId,
+                workshop: assignment.workshopCode,
+                workshopName: assignment.workshopName,
+                location: assignment.location,
+                userId: assignment.userId,
+                memberName,
+                minute: dueMinute,
+                attempts: Math.max(0, Number(state.reminderHistory.find(item => item.key === key)?.attempts) || 0) + 1,
+            };
+            const persistSkip = async (status, reason) => {
+                const at = new Date().toISOString();
+                state.reminderAttempts[key] = { status, at: Date.now(), error: '', reason };
+                upsertReminderHistory(state, {
+                    ...baseEvent, status, reason, error: '', at, completedAt: at,
                 });
-                state.reminderHistory = state.reminderHistory.slice(-2000);
                 await writeState(client, guild.id, state);
+                return { skip: true, status };
+            };
+
+            if (!ws || !ws.active || !(ws.schedule[String(clock.weekday)] || []).includes(assignment.userId)) {
+                return persistSkip('skipped-unscheduled', 'Jadwal berubah atau workshop sudah nonaktif sebelum reminder diproses.');
+            }
+            if (!state.enabled) {
+                return persistSkip('skipped-disabled', 'Sistem SSRP sedang dinonaktifkan.');
+            }
+            if (scheduleComplete(state, ws.id, assignment.userId, week.dateKey)) {
+                return persistSkip('skipped-completed', 'SSRP hari ini sudah berstatus Completed.');
+            }
+            if (!isEligibleSsrpMember(member, ws.roleId)) {
+                const missingRoles = member ? missingSsrpRoleLabels(member, ws.roleId) : [];
+                const reason = member
+                    ? 'Role wajib belum lengkap: ' + (missingRoles.join(', ') || 'periksa kembali role anggota.')
+                    : 'Anggota tidak ditemukan di server Discord.';
+                addNeedsReview(ws, assignment.userId, reason);
+                const result = await persistSkip('skipped-ineligible', reason);
+                result.notifyManagement = true;
+                result.workshopCode = ws.code;
+                return result;
+            }
+
+            const at = new Date().toISOString();
+            state.reminderAttempts[key] = { status: 'attempting', at: Date.now(), error: '' };
+            upsertReminderHistory(state, {
+                ...baseEvent, status: 'attempting', reason: '', error: '',
+                attemptedAt: at, at, completedAt: null,
             });
-            await managementNotice(guild, '⚠️ SSRP: penugasan <@' + assignment.userId + '> pada ' + prepared.workshop.code + ' perlu ditinjau karena role wajib tidak lengkap.');
+            await writeState(client, guild.id, state);
+            return { skip: false, workshop: { ...ws } };
+        });
+
+        if (prepared.alreadyProcessed) {
+            summary.alreadyProcessed++;
+            continue;
+        }
+        if (prepared.skip) {
+            summary.skipped++;
+            if (prepared.notifyManagement) {
+                await managementNotice(guild, '⚠️ SSRP: penugasan <@' + assignment.userId + '> pada **' + (prepared.workshopCode || assignment.workshopCode) + '** dilewati karena anggota tidak eligible. ' + (member ? 'Periksa kelengkapan role wajib.' : 'Anggota tidak ditemukan di server.'));
+            }
             continue;
         }
 
-        let status = 'sent', errorText = '';
+        let status = 'sent', errorText = '', reason = '';
         try {
             await member.send({ content: reminderText(member, prepared.workshop), allowedMentions: { parse: [] } });
+            summary.sent++;
         } catch (error) {
             status = 'failed';
             errorText = clean(error?.message || error, 180);
+            reason = 'DM gagal dikirim. Periksa pengaturan privasi Discord anggota.';
+            summary.failed++;
             await managementNotice(guild, '⚠️ SSRP reminder untuk <@' + assignment.userId + '> (' + prepared.workshop.code + ') gagal dikirim melalui DM. Periksa pengaturan privasi Discord anggota.');
         }
+
         await withLock(guild.id, async () => {
             const state = await readState(client, guild.id);
-            state.reminderAttempts[key] = { status, at: Date.now(), error: errorText };
-            state.reminderHistory.push({
+            const at = new Date().toISOString();
+            state.reminderAttempts[key] = { status, at: Date.now(), error: errorText, reason };
+            upsertReminderHistory(state, {
                 key, date: week.dateKey, workshopId: assignment.workshopId,
-                workshop: prepared.workshop.code, userId: assignment.userId,
-                minute: dueMinute, status, error: errorText, at: new Date().toISOString(),
+                workshop: prepared.workshop.code, workshopName: prepared.workshop.name,
+                location: prepared.workshop.location, userId: assignment.userId,
+                memberName, minute: dueMinute, status, error: errorText, reason,
+                at, completedAt: at,
             });
-            state.reminderHistory = state.reminderHistory.slice(-2000);
             const keys = Object.keys(state.reminderAttempts);
             if (keys.length > 3000) {
                 for (const oldKey of keys.slice(0, keys.length - 2500)) delete state.reminderAttempts[oldKey];
@@ -956,6 +1021,7 @@ async function processReminders(client, guild, now) {
             await writeState(client, guild.id, state);
         });
     }
+    return summary;
 }
 
 export async function autoMapSsrpForumThreads(client, guild, actorId = null) {
@@ -1240,6 +1306,7 @@ function homeComponents(state) {
             new ButtonBuilder().setCustomId('skaw_ssrp:panel:monitor').setLabel('Monitoring').setStyle(ButtonStyle.Secondary),
             new ButtonBuilder().setCustomId('skaw_ssrp:panel:history').setLabel('History').setStyle(ButtonStyle.Secondary),
             new ButtonBuilder().setCustomId('skaw_ssrp:panel:publish').setLabel('Publish Schedule').setStyle(ButtonStyle.Success),
+            new ButtonBuilder().setCustomId('skaw_ssrp:panel:reminder_tracking').setLabel('Reminder Tracking').setStyle(ButtonStyle.Success),
         ),
         new ActionRowBuilder().addComponents(
             new ButtonBuilder().setCustomId('skaw_ssrp:panel:toggle').setLabel(state.enabled ? 'Disable SSRP System' : 'Enable SSRP System')
@@ -1544,6 +1611,76 @@ function buildHistoryEmbed(state) {
         .setFooter({ text: 'Menampilkan maksimal 12 laporan terbaru.' }).setTimestamp(new Date());
 }
 
+
+function reminderStatusLabel(status) {
+    switch (status) {
+        case 'sent': return '✅ SENT';
+        case 'failed': return '❌ FAILED';
+        case 'attempting': return '🟡 ATTEMPTING';
+        case 'skipped-completed': return '⏭️ SKIPPED · COMPLETED';
+        case 'skipped-ineligible': return '⚠️ SKIPPED · ROLE / MEMBER';
+        case 'skipped-unscheduled': return '⏭️ SKIPPED · SCHEDULE CHANGED';
+        case 'skipped-disabled': return '⏸️ SKIPPED · SYSTEM DISABLED';
+        default: return '⚪ ' + clean(status || 'UNKNOWN', 40).toUpperCase();
+    }
+}
+export function buildSsrpReminderTrackingEmbed(state, date = new Date()) {
+    const day = getSsrpWeekInfo(date);
+    const today = (Array.isArray(state.reminderHistory) ? state.reminderHistory : [])
+        .filter(item => item.date === day.dateKey)
+        .sort((a, b) => new Date(b.at || b.attemptedAt || 0).getTime() - new Date(a.at || a.attemptedAt || 0).getTime());
+    const scheduledCount = state.workshops.filter(ws => ws.active)
+        .reduce((total, ws) => total + (ws.schedule[String(day.weekday)] || []).length, 0);
+    const count = status => today.filter(item => item.status === status).length;
+    const skipped = today.filter(item => String(item.status || '').startsWith('skipped-')).length;
+    const timeSlots = getSsrpReminderMinutes(state.reminders).map(value =>
+        String(Math.floor(value / 60)).padStart(2, '0') + ':' + String(value % 60).padStart(2, '0')).join(' · ');
+    const lines = [
+        '**Tanggal:** ' + day.dateKey + ' · Asia/Jakarta',
+        '**Sistem SSRP:** ' + (state.enabled ? '🟢 ENABLED' : '⚪ DISABLED'),
+        '**Petugas terjadwal hari ini:** ' + scheduledCount,
+        '**Percobaan tercatat:** ' + today.length,
+        '✅ SENT: **' + count('sent') + '**  ·  ❌ FAILED: **' + count('failed') + '**',
+        '⏭️ SKIPPED: **' + skipped + '**  ·  🟡 ATTEMPTING: **' + count('attempting') + '**',
+        '**Slot reminder WIB:** ' + (timeSlots || 'Belum diatur'),
+        '',
+        '**RIWAYAT PENGIRIMAN TERBARU**',
+    ];
+    const recent = today.slice(0, 12);
+    if (!recent.length) {
+        lines.push('Belum ada percobaan reminder yang tercatat untuk hari ini.');
+        lines.push('Riwayat akan muncul otomatis ketika slot reminder berjalan.');
+    } else {
+        for (const item of recent) {
+            const timestamp = new Date(item.at || item.attemptedAt || 0);
+            const time = Number.isNaN(timestamp.getTime())
+                ? '--:--'
+                : new Intl.DateTimeFormat('id-ID', {
+                    timeZone: SSRP.timezone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+                }).format(timestamp);
+            const workshop = clean(item.workshop || item.workshopCode || 'Workshop', 24);
+            const location = clean(item.location || '', 50);
+            const name = clean(item.memberName || '', 70);
+            const identity = name || (item.userId ? '<@' + item.userId + '>' : 'Anggota tidak diketahui');
+            lines.push('');
+            lines.push('**' + safe(workshop, 24) + (location ? ' — ' + safe(location, 50) : '') + '**');
+            lines.push(identity + ' · ' + time + ' WIB · **' + reminderStatusLabel(item.status) + '**');
+            const detail = clean(item.reason || item.error, 170);
+            if (detail) lines.push('Alasan: ' + safe(detail, 170));
+        }
+    }
+    return new EmbedBuilder().setColor(SSRP.color).setTitle('SSRP · REMINDER DELIVERY TRACKING')
+        .setDescription(lines.join('\n').slice(0, 3900))
+        .setFooter({ text: 'Menampilkan maksimal 12 percobaan terbaru hari ini · Riwayat tersimpan di database.' })
+        .setTimestamp(new Date());
+}
+function reminderTrackingComponents() {
+    return [new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId('skaw_ssrp:panel:tracking_refresh').setLabel('Refresh Tracking').setStyle(ButtonStyle.Primary),
+        new ButtonBuilder().setCustomId('skaw_ssrp:panel:home').setLabel('Kembali ke Panel').setStyle(ButtonStyle.Secondary),
+    )];
+}
+
 export async function openSsrpPanel(interaction, client = interaction.client) {
     if (!interaction.inGuild?.() || !interaction.guild) return replyPrivate(interaction, '/ssrp hanya dapat digunakan di server.');
     const member = await memberForInteraction(interaction);
@@ -1646,6 +1783,14 @@ export async function handleSsrpInteraction(interaction, client = interaction.cl
             if (action === 'home') return renderHome(interaction, client);
             if (['workshops', 'schedule', 'mapping'].includes(action)) return renderList(interaction, client, action);
             if (action === 'settings') return interaction.showModal(settingsModal(await readState(client, interaction.guildId)));
+            if (action === 'reminder_tracking' || action === 'tracking_refresh') {
+                const state = await readState(client, interaction.guildId);
+                return interaction.update({
+                    embeds: [buildSsrpReminderTrackingEmbed(state)],
+                    components: reminderTrackingComponents(),
+                    allowedMentions: { parse: [] },
+                });
+            }
             if (action === 'monitor' || action === 'history') {
                 const state = await readState(client, interaction.guildId);
                 const embed = action === 'monitor' ? buildMonitoringEmbed(state) : buildHistoryEmbed(state);
@@ -1788,7 +1933,7 @@ export async function processSsrpAutomation(client) {
             if (!state.enabled) continue;
             totals.guilds++;
             // Send due reminders first so a full member sync cannot delay the 15:00/18:00/21:00 slots.
-            await processReminders(client, guild, new Date());
+            await processSsrpReminders(client, guild, new Date());
             state = await readState(client, guild.id);
             if (!state.lastMemberSyncAt || Date.now() - state.lastMemberSyncAt >= 5 * 60 * 1000) {
                 await syncSsrpMembers(client, guild, null, { rebalance: true }).catch(error => logger.warn('[SSRP] Member sync failed: ' + error.message));

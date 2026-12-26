@@ -154,6 +154,15 @@ test('workshop zero is repaired and workshop list is sorted by its numeric ident
             },
         ],
     };
+    // This test checks numeric ordering, not roster rendering. Keep only the five
+    // relevant workshops active and remove their assignments to stay within the
+    // single-message Components V2 text limit.
+    const orderOnlyIds = new Set(['ws-new-zero', 'ws-1', 'ws-3', 'ws-new-four', 'ws-5']);
+    rawState.workshops = rawState.workshops.map(item => ({
+        ...item,
+        active: orderOnlyIds.has(item.id),
+        schedule: {},
+    }));
     const state = await getSsrpState({
         db: { get: async () => rawState, set: async () => true },
     }, 'guild-workshop-order');
@@ -605,11 +614,12 @@ test('a completed role assignment automatically refreshes the published SSRP sch
 
     assert.equal(result.rosterChanged, true);
     assert.equal(messageEdits.length, 1, 'the existing public schedule message should be edited automatically');
-    assert.ok(messageEdits[0].content.includes('**Desember Senin ('));
-    assert.ok(messageEdits[0].content.includes('**<@' + newMemberId + '>**'));
-    assert.ok(!messageEdits[0].content.includes('Menunggu penempatan hari'));
-    assert.ok(messageEdits[0].content.includes('**<@' + newMemberId + '>**'));
-    assert.ok(sentMessages.length >= 1, 'the remaining announcement part is refreshed as well');
+    const publishedText = (messageEdits[0].components || [])
+        .map(component => component.content || '').join('\n');
+    assert.ok(publishedText.includes('**Desember Senin ('));
+    assert.ok(publishedText.includes('**<@' + newMemberId + '>**'));
+    assert.ok(!publishedText.includes('Menunggu penempatan hari'));
+    assert.equal(sentMessages.length, 0, 'the complete announcement is refreshed in the existing message only');
     assert.ok(storedState.workshops[0].memberIds.includes(newMemberId));
 });
 

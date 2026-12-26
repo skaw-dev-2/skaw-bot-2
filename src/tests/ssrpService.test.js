@@ -666,9 +666,9 @@ test('bulk reconciliation fixes a three-person Monday pile-up even when an unrel
     assert.ok(updated.memberIds.includes(donz));
     assert.ok(updated.needsReview.length === 1, 'the unrelated historical record is preserved');
     const publicText = buildSsrpScheduleMessages(storedState).join('\n\n');
-    assert.ok(publicText.includes('**Desember Senin ('));
-    assert.ok(publicText.includes('**<@' + donz + '>**'));
-    assert.ok(!publicText.includes('**<@' + kevin + '>**'));
+    const mondayLine = publicText.split('\n').find(line => line.includes('**Desember Senin ('));
+    assert.ok(mondayLine?.includes('**<@' + donz + '>**'));
+    assert.ok(!mondayLine?.includes('**<@' + kevin + '>**'));
 });
 
 

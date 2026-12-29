@@ -163,6 +163,7 @@ function normalizeSchedule(record = {}) {
         createdAt: record.createdAt || new Date().toISOString(),
         createdBy: record.createdBy ? String(record.createdBy) : null,
         updatedAt: record.updatedAt || null,
+        updatedBy: record.updatedBy ? String(record.updatedBy) : null,
     };
 }
 
@@ -483,6 +484,92 @@ export function validateEmbedUrl(value) {
     } catch {
         throw new Error('Embed image URL must be a valid HTTP or HTTPS URL.');
     }
+}
+
+
+/**
+ * Rebuild editable Auto Message configuration while preserving its identity and
+ * delivery history. A content-only edit must never reset the next delivery time,
+ * run count, failure history, or enabled/disabled state.
+ */
+export function updateAutoMessageData(existing, {
+    channelId,
+    message,
+    messageType = 'text',
+    embed = null,
+    intervalString,
+    startString,
+    endString,
+    updatedBy,
+}) {
+    if (!existing?.id) throw new Error('The Auto Message schedule to edit was not found.');
+
+    const zone = validateTimeZone(existing.timezone || DEFAULT_TIMEZONE);
+    const intervalMs = parseInterval(intervalString);
+    const normalizedType = messageType === 'embed' ? 'embed' : 'text';
+    const cleanMessage = normalizedType === 'embed'
+        ? validateEmbedDescription(message)
+        : validateMessage(message);
+
+    let cleanEmbed = null;
+    if (normalizedType === 'embed') {
+        cleanEmbed = normalizeEmbed(embed, cleanMessage);
+        cleanEmbed.title = cleanEmbed.title.slice(0, 256);
+        cleanEmbed.footer = cleanEmbed.footer.slice(0, 2048);
+        cleanEmbed.color = validateEmbedColor(cleanEmbed.color);
+        cleanEmbed.imageUrl = validateEmbedUrl(cleanEmbed.imageUrl);
+        cleanEmbed.description = validateEmbedDescription(cleanEmbed.description);
+        validateEmbedTotalLength(cleanEmbed);
+    }
+
+    const startAt = parseScheduledDateTime(startString, zone);
+    const endAt = endString ? parseScheduledDateTime(endString, zone) : null;
+    if (endAt !== null && endAt <= startAt) {
+        throw new Error('End time must be after the start time.');
+    }
+
+    const startChanged = startAt !== Number(existing.startAt);
+    const intervalChanged = intervalMs !== (existing.intervalMs == null ? null : Number(existing.intervalMs));
+    const endChanged = endAt !== (existing.endAt == null ? null : Number(existing.endAt));
+    if (existing.inFlight && (startChanged || intervalChanged || endChanged)) {
+        throw new Error('This Auto Message is currently being delivered. Wait for that delivery to finish before changing its schedule settings.');
+    }
+    if (startChanged && startAt <= Date.now()) {
+        throw new Error('A changed start time must be in the future. You can still edit the message without changing its existing start time.');
+    }
+    if (endChanged && endAt !== null && endAt <= Date.now()) {
+        throw new Error('A changed end time must be in the future.');
+    }
+
+    return {
+        ...existing,
+        channelId: String(channelId || existing.channelId),
+        message: cleanMessage,
+        messageType: normalizedType,
+        embed: cleanEmbed,
+        scheduleType: intervalMs === null ? 'once' : 'interval',
+        intervalMs,
+        startAt,
+        endAt,
+        // Preserve the pending occurrence for text/channel-only edits and interval/end
+        // changes. Only an explicitly changed start time moves the next occurrence.
+        nextRunAt: startChanged
+            ? (existing.enabled ? startAt : null)
+            : existing.nextRunAt,
+        updatedAt: new Date().toISOString(),
+        updatedBy: updatedBy ? String(updatedBy) : existing.updatedBy || null,
+        lastRunAt: existing.lastRunAt ?? null,
+        enabled: existing.enabled !== false,
+        runCount: Number.isInteger(existing.runCount) ? existing.runCount : 0,
+        failureCount: Math.max(0, Number(existing.failureCount) || 0),
+        lastFailureAt: existing.lastFailureAt || null,
+        lastError: existing.lastError || null,
+        inFlight: existing.inFlight || null,
+        deliveryUncertain: existing.deliveryUncertain === true,
+        deliveryUncertainAt: existing.deliveryUncertainAt || null,
+        createdAt: existing.createdAt,
+        createdBy: existing.createdBy || null,
+    };
 }
 
 export function buildAutoMessageData({

@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 
 import {
     buildAutoMessagePayload,
+    buildAutoMessageData,
+    updateAutoMessageData,
     getGuildAutoMessages,
     isAutoMessageSchedulerRunning,
     mutateGuildAutoMessages,
@@ -320,6 +322,103 @@ test('concurrent guild mutations are serialized and do not lose newly added sche
     }
 });
 
+
+test('editing message content preserves the existing Auto Message identity, next run and delivery history', () => {
+    const startAt = Date.parse('2099-05-01T11:00:00.000Z');
+    const existing = createSchedule({
+        startAt,
+        nextRunAt: startAt,
+        runCount: 18,
+        failureCount: 2,
+        lastRunAt: Date.parse('2099-04-30T11:00:00.000Z'),
+        lastError: 'A previous transient delivery error',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        createdBy: 'original-creator',
+    });
+    const updated = updateAutoMessageData(existing, {
+        channelId: 'channel-2',
+        message: 'Updated SKAW announcement',
+        messageType: 'text',
+        intervalString: '1h',
+        startString: '2099-05-01 18:00',
+        endString: null,
+        updatedBy: 'editor-1',
+    });
+
+    assert.equal(updated.id, existing.id);
+    assert.equal(updated.channelId, 'channel-2');
+    assert.equal(updated.message, 'Updated SKAW announcement');
+    assert.equal(updated.nextRunAt, existing.nextRunAt);
+    assert.equal(updated.startAt, existing.startAt);
+    assert.equal(updated.runCount, 18);
+    assert.equal(updated.failureCount, 2);
+    assert.equal(updated.lastRunAt, existing.lastRunAt);
+    assert.equal(updated.lastError, existing.lastError);
+    assert.equal(updated.createdAt, existing.createdAt);
+    assert.equal(updated.createdBy, existing.createdBy);
+    assert.equal(updated.updatedBy, 'editor-1');
+});
+
+test('editing start time updates the pending run without resetting execution counters', () => {
+    const startAt = Date.parse('2099-05-01T11:00:00.000Z');
+    const existing = createSchedule({
+        startAt,
+        nextRunAt: startAt,
+        runCount: 5,
+        lastRunAt: Date.parse('2099-04-30T11:00:00.000Z'),
+    });
+    const updated = updateAutoMessageData(existing, {
+        channelId: existing.channelId,
+        message: existing.message,
+        messageType: 'text',
+        intervalString: '2h',
+        startString: '2099-05-02 18:30',
+        endString: '2099-05-10 23:00',
+        updatedBy: 'editor-2',
+    });
+
+    assert.equal(updated.id, existing.id);
+    assert.notEqual(updated.startAt, existing.startAt);
+    assert.equal(updated.nextRunAt, updated.startAt);
+    assert.equal(updated.intervalMs, 2 * 60 * 60 * 1000);
+    assert.ok(updated.endAt > updated.startAt);
+    assert.equal(updated.runCount, 5);
+    assert.equal(updated.lastRunAt, existing.lastRunAt);
+});
+
+test('editing message content does not require a new future start time when timing is unchanged', () => {
+    const startAt = Date.parse('2026-01-01T11:00:00.000Z');
+    const existing = createSchedule({
+        startAt,
+        nextRunAt: Date.now() + 60_000,
+    });
+    const updated = updateAutoMessageData(existing, {
+        channelId: existing.channelId,
+        message: 'Content only edit',
+        messageType: 'text',
+        intervalString: '1h',
+        startString: '2026-01-01 18:00',
+        endString: null,
+    });
+    assert.equal(updated.nextRunAt, existing.nextRunAt);
+});
+
+test('editing a schedule rejects a changed start time in the past', () => {
+    const startAt = Date.parse('2099-05-01T11:00:00.000Z');
+    const existing = createSchedule({
+        startAt,
+        nextRunAt: startAt,
+    });
+    assert.throws(() => updateAutoMessageData(existing, {
+        channelId: existing.channelId,
+        message: existing.message,
+        messageType: 'text',
+        intervalString: '1h',
+        startString: '2020-01-01 18:00',
+        endString: null,
+    }), /changed start time must be in the future/i);
+});
+
 test('embed validation enforces the combined 6,000-character limit', () => {
     assert.throws(() => buildAutoMessagePayload({
         messageType: 'embed',
@@ -397,6 +496,8 @@ test('Auto Message slash command modules import with all required service export
 
     assert.equal(createCommand.default.data.name, 'automessage');
     assert.equal(manageCommand.default.data.name, 'automessage-manage');
+    assert.ok(manageCommand.default.data.toJSON().options.some(option => option.name === 'edit'),
+        '/automessage-manage edit must be available for existing schedules');
 });
 
 test('Auto Message scheduler starts idempotently and stops cleanly', () => {

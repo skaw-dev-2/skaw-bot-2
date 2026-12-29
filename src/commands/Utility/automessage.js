@@ -23,6 +23,7 @@ import { ensureAutoMessageInteractionHandlers } from '../../services/autoMessage
 import {
     AUTO_MESSAGE_DEFAULT_TIMEZONE,
     buildAutoMessageData,
+    updateAutoMessageData,
     mutateGuildAutoMessages,
     parseScheduledDateTime,
     formatDateTime,
@@ -134,6 +135,26 @@ function dateKeyFromDate(date) {
     }).format(date);
 }
 
+function getDateTimeParts(timestamp, timeZone = AUTO_MESSAGE_DEFAULT_TIMEZONE) {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+        timeZone,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        hourCycle: 'h23',
+    }).formatToParts(new Date(Number(timestamp))).reduce((result, part) => {
+        if (part.type !== 'literal') result[part.type] = part.value;
+        return result;
+    }, {});
+    return {
+        date: parts.year + '-' + parts.month + '-' + parts.day,
+        hour: parts.hour,
+        minute: parts.minute,
+    };
+}
+
 function addDaysToDateKey(dateKey, days) {
     const [year, month, day] = dateKey.split('-').map(Number);
     const utc = Date.UTC(year, month - 1, day) + (days * 24 * 60 * 60 * 1000);
@@ -158,15 +179,18 @@ function formatDateLabel(dateKey) {
 }
 
 function buildDateOptions(startDateKey, selectedDate = null, count = DATE_OPTION_COUNT) {
-    return Array.from({ length: count }, (_, index) => {
-        const value = addDaysToDateKey(startDateKey, index);
-        return {
-            label: formatDateLabel(value),
-            value,
-            description: value,
-            default: value === selectedDate,
-        };
-    });
+    const values = Array.from({ length: count }, (_, index) => addDaysToDateKey(startDateKey, index));
+    if (selectedDate && !values.includes(selectedDate)) {
+        // Keep a historical start/end date selectable when editing an existing schedule.
+        values.unshift(selectedDate);
+        values.length = count;
+    }
+    return values.map(value => ({
+        label: formatDateLabel(value),
+        value,
+        description: value,
+        default: value === selectedDate,
+    }));
 }
 
 function getNextHourDefaults(now = new Date()) {
@@ -394,7 +418,7 @@ function showCreateModal(draft = null) {
 
     return new ModalBuilder()
         .setCustomId(CREATE_MODAL_ID)
-        .setTitle('Create an Auto Message')
+        .setTitle(draft?.mode === 'edit' ? 'Edit Auto Message Details' : 'Create an Auto Message')
         .addLabelComponents(
             makeChannelLabel(draft),
             makeTextLabel('Message', 'Unicode emoji works. Server custom emoji can be pasted or typed as :name:.', messageInput),
@@ -489,7 +513,12 @@ function intervalSelect(draft) {
         .setPlaceholder('Select how often the message should repeat')
         .setMinValues(1)
         .setMaxValues(1)
-        .addOptions(INTERVAL_OPTIONS.map(([value, description]) => ({
+        .addOptions([
+            ...INTERVAL_OPTIONS,
+            ...(draft.intervalString && !INTERVAL_OPTIONS.some(([value]) => value === draft.intervalString)
+                ? [[draft.intervalString, 'Current saved interval']]
+                : []),
+        ].map(([value, description]) => ({
             label: value === 'once' ? 'Once' : value,
             description,
             value,
@@ -522,21 +551,23 @@ function buildDraftPanel(draft) {
         .setDisabled(!draft.endDate);
 
     const createButton = new ButtonBuilder()
-        .setCustomId('skaw_am_v10_create')
-        .setLabel('Create Auto Message')
+        .setCustomId(draft.mode === 'edit' ? 'skaw_am_v10_save' : 'skaw_am_v10_create')
+        .setLabel(draft.mode === 'edit' ? 'Save Changes' : 'Create Auto Message')
         .setStyle(ButtonStyle.Success)
         .setDisabled(!draft.intervalString);
 
     const cancelButton = new ButtonBuilder()
         .setCustomId('skaw_am_v10_cancel')
-        .setLabel('Cancel')
+        .setLabel(draft.mode === 'edit' ? 'Cancel Edit' : 'Cancel')
         .setStyle(ButtonStyle.Danger);
 
     const setupEmbed = {
-        title: 'Create an Auto Message',
-        description: draft.intervalString
-            ? 'Review the schedule below. You can edit the details, choose the message type, change the repeat interval, set an optional end time, or create the schedule.'
-            : 'Choose the message type and repeat interval below before creating the schedule.',
+        title: draft.mode === 'edit' ? 'Edit Auto Message • ' + draft.scheduleId : 'Create an Auto Message',
+        description: draft.mode === 'edit'
+            ? 'Edit the saved message and its settings below. Saving updates this existing Auto Message ID; it does not create another schedule or reset its delivery history.'
+            : draft.intervalString
+                ? 'Review the schedule below. You can edit the details, choose the message type, change the repeat interval, set an optional end time, or create the schedule.'
+                : 'Choose the message type and repeat interval below before creating the schedule.',
         fields: [
             { name: 'Channel', value: `<#${draft.channelId}>`, inline: true },
             { name: 'Message Type', value: draft.messageType === 'embed' ? 'Embed Message' : 'Normal Text Message', inline: true },
@@ -606,7 +637,7 @@ async function createScheduleFromDraft(interaction, draft) {
 
     const startAt = parseDraftDateTime(draft, 'start');
     if (!startAt) throw new Error('Please select a valid start date/time.');
-    if (startAt <= Date.now()) throw new Error('Start time must be in the future.');
+    if (draft.mode !== 'edit' && startAt <= Date.now()) throw new Error('Start time must be in the future.');
 
     const endAt = draft.endDate ? parseDraftDateTime(draft, 'end') : null;
     if (draft.endDate && !endAt) throw new Error('Please select a valid end date/time.');
@@ -619,23 +650,40 @@ async function createScheduleFromDraft(interaction, draft) {
 
     await assertBotCanSend(channel, interaction.guild);
 
-    const schedule = buildAutoMessageData({
-        guildId: interaction.guildId,
+    const input = {
         channelId: channel.id,
         message: draft.messageType === 'embed' ? validateEmbedDescription(draft.embed?.description || draft.message) : validateMessage(draft.message),
         messageType: draft.messageType || 'text',
         embed: draft.messageType === 'embed' ? draft.embed : null,
-        startString: `${draft.startDate} ${draft.startHour}:${draft.startMinute}`,
+        startString: draft.startDate + ' ' + draft.startHour + ':' + draft.startMinute,
         intervalString: draft.intervalString,
-        endString: endAt !== null ? `${draft.endDate} ${draft.endHour}:${draft.endMinute}` : null,
-        timezone: AUTO_MESSAGE_DEFAULT_TIMEZONE,
-        createdBy: interaction.user.id,
-    });
+        endString: endAt !== null ? draft.endDate + ' ' + draft.endHour + ':' + draft.endMinute : null,
+    };
 
-    await mutateGuildAutoMessages(interaction.client, interaction.guildId, schedules => {
-        schedules.push(schedule);
-        return schedule;
-    });
+    let schedule;
+    if (draft.mode === 'edit') {
+        schedule = await mutateGuildAutoMessages(interaction.client, interaction.guildId, schedules => {
+            const index = schedules.findIndex(item => item.id === draft.scheduleId);
+            if (index < 0) throw new Error('This Auto Message no longer exists. Refresh the list and try again.');
+            const updated = updateAutoMessageData(schedules[index], {
+                ...input,
+                updatedBy: interaction.user.id,
+            });
+            schedules[index] = updated;
+            return updated;
+        });
+    } else {
+        schedule = buildAutoMessageData({
+            guildId: interaction.guildId,
+            ...input,
+            timezone: AUTO_MESSAGE_DEFAULT_TIMEZONE,
+            createdBy: interaction.user.id,
+        });
+        await mutateGuildAutoMessages(interaction.client, interaction.guildId, schedules => {
+            schedules.push(schedule);
+            return schedule;
+        });
+    }
 
     return { schedule, channel };
 }
@@ -701,6 +749,53 @@ const automessageCommand = {
         }
     },
 
+    async openEditor(interaction, schedule) {
+        requireManageGuild(interaction);
+        if (!schedule?.id) throw new Error('The Auto Message schedule to edit was not found.');
+
+        startAutoMessageScheduler(interaction.client);
+        ensureAutoMessageInteractionHandlers(interaction.client, automessageCommand);
+
+        const start = getDateTimeParts(schedule.startAt, schedule.timezone || AUTO_MESSAGE_DEFAULT_TIMEZONE);
+        const end = schedule.endAt == null
+            ? { date: null, hour: null, minute: null }
+            : getDateTimeParts(schedule.endAt, schedule.timezone || AUTO_MESSAGE_DEFAULT_TIMEZONE);
+        const draft = {
+            guildId: interaction.guildId,
+            userId: interaction.user.id,
+            mode: 'edit',
+            scheduleId: schedule.id,
+            channelId: schedule.channelId,
+            message: schedule.message,
+            messageType: schedule.messageType || 'text',
+            embed: schedule.messageType === 'embed'
+                ? {
+                    title: schedule.embed?.title || '',
+                    description: schedule.embed?.description || schedule.message,
+                    color: schedule.embed?.color || '',
+                    footer: schedule.embed?.footer || '',
+                    imageUrl: schedule.embed?.imageUrl || '',
+                }
+                : {
+                    title: '',
+                    description: schedule.message,
+                    color: '',
+                    footer: '',
+                    imageUrl: '',
+                },
+            startDate: start.date,
+            startHour: start.hour,
+            startMinute: start.minute,
+            intervalString: schedule.intervalMs == null ? 'once' : formatIntervalFromMs(schedule.intervalMs),
+            endDate: end.date,
+            endHour: end.hour,
+            endMinute: end.minute,
+            updatedAt: Date.now(),
+        };
+        setDraft(interaction, draft);
+        return interaction.editReply(buildDraftPanel(draft));
+    },
+
     async handleModal(interaction) {
         if (![CREATE_MODAL_ID, END_MODAL_ID, EMBED_MODAL_ID].includes(interaction.customId)) {
             return false;
@@ -733,6 +828,8 @@ const automessageCommand = {
                 const draft = {
                     guildId: interaction.guildId,
                     userId: interaction.user.id,
+                    mode: previous?.mode || 'create',
+                    scheduleId: previous?.scheduleId || null,
                     channelId: channel.id,
                     message,
                     messageType: previous?.messageType || 'text',
@@ -832,6 +929,7 @@ const automessageCommand = {
             'skaw_am_v10_set_end',
             'skaw_am_v10_clear_end',
             'skaw_am_v10_create',
+            'skaw_am_v10_save',
             'skaw_am_v10_cancel',
         ]);
         if (!handledIds.has(interaction.customId)) {
@@ -902,7 +1000,7 @@ const automessageCommand = {
                 return interaction.update(buildDraftPanel(draft));
             }
 
-            if (interaction.customId === 'skaw_am_v10_create') {
+            if (interaction.customId === 'skaw_am_v10_create' || interaction.customId === 'skaw_am_v10_save') {
                 if (!draft.intervalString) {
                     throw new Error('Please select an interval before creating the schedule.');
                 }
@@ -923,7 +1021,7 @@ const automessageCommand = {
                 return interaction.update({
                     embeds: [{
                         title: 'Auto Message Cancelled',
-                        description: 'No schedule was created.',
+                        description: draft.mode === 'edit' ? 'No changes were saved to the existing schedule.' : 'No schedule was created.',
                     }],
                     components: [],
                 });

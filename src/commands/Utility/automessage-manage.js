@@ -1,5 +1,6 @@
 import { SlashCommandBuilder, PermissionFlagsBits, PermissionsBitField, MessageFlags } from 'discord.js';
 import { successEmbed, errorEmbed } from '../../utils/embeds.js';
+import automessageCommand from './automessage.js';
 import { logger } from '../../utils/logger.js';
 import { SkawGroupError, ErrorTypes } from '../../utils/errorHandler.js';
 import { InteractionHelper } from '../../utils/interactionHelper.js';
@@ -64,6 +65,10 @@ export default {
             .setDescription('View one automatic message configuration.')
             .addStringOption(option => option.setName('id').setDescription('Auto Message ID.').setRequired(true)))
         .addSubcommand(subcommand => subcommand
+            .setName('edit')
+            .setDescription('Edit an existing automatic message without recreating its schedule.')
+            .addStringOption(option => option.setName('id').setDescription('Auto Message ID.').setRequired(true)))
+        .addSubcommand(subcommand => subcommand
             .setName('enable')
             .setDescription('Enable an automatic message.')
             .addStringOption(option => option.setName('id').setDescription('Auto Message ID.').setRequired(true)))
@@ -120,6 +125,10 @@ export default {
                 return InteractionHelper.safeReply(interaction, {
                     embeds: [errorEmbed('Auto Message Not Found', `No automatic message with ID \`${id || 'unknown'}\` was found.`)],
                 });
+            }
+
+            if (subcommand === 'edit') {
+                return automessageCommand.openEditor(interaction, schedule);
             }
 
             if (subcommand === 'view') {

@@ -397,7 +397,7 @@ function showCreateModal(draft = null) {
         .setCustomId(MESSAGE_ID)
         .setPlaceholder('Message to send automatically')
         .setStyle(TextInputStyle.Paragraph)
-        .setMaxLength(2000)
+        .setMaxLength(draft?.messageType === 'embed' ? 4096 : 2000)
         .setRequired(true);
 
     if (draft?.message) messageInput.setValue(draft.message);
@@ -692,12 +692,12 @@ function successResponse(schedule, channel) {
     return {
         flags: MessageFlags.Ephemeral,
         embeds: [{
-            title: 'Auto Message Created ✅',
+            title: schedule.updatedAt ? 'Auto Message Updated ✅' : 'Auto Message Created ✅',
             description: [
                 `**Channel:** ${channel}`,
                 `**Start:** <t:${Math.floor(schedule.startAt / 1000)}:F>`,
                 `**Interval:** ${intervalLabel(schedule.scheduleType === 'once' ? 'once' : formatIntervalFromMs(schedule.intervalMs))}`,
-                `**Status:** Enabled`,
+                `**Status:** ${schedule.enabled ? 'Enabled' : 'Disabled'}`,
                 schedule.endAt ? `**Ends:** <t:${Math.floor(schedule.endAt / 1000)}:F>` : '**Ends:** No end time',
                 `**ID:** \`${schedule.id}\``,
             ].join('\n'),
@@ -765,6 +765,7 @@ const automessageCommand = {
             userId: interaction.user.id,
             mode: 'edit',
             scheduleId: schedule.id,
+            originalStartAt: Number(schedule.startAt),
             channelId: schedule.channelId,
             message: schedule.message,
             messageType: schedule.messageType || 'text',
@@ -812,7 +813,11 @@ const automessageCommand = {
                 const channel = getSelectedChannel(interaction);
                 if (!channel) throw new Error('Please select a channel.');
 
-                const message = validateMessage(interaction.fields.getTextInputValue(MESSAGE_ID));
+                const previous = getDraft(interaction);
+                const submittedMessage = interaction.fields.getTextInputValue(MESSAGE_ID);
+                const message = previous?.messageType === 'embed'
+                    ? validateEmbedDescription(submittedMessage)
+                    : validateMessage(submittedMessage);
                 const startDate = interaction.fields.getStringSelectValues(START_DATE_ID)?.[0];
                 const startHour = interaction.fields.getStringSelectValues(START_HOUR_ID)?.[0];
                 const startMinute = normalizeMinute(
@@ -824,22 +829,24 @@ const automessageCommand = {
                     throw new Error('Please choose the start date and start time.');
                 }
 
-                const previous = getDraft(interaction);
                 const draft = {
                     guildId: interaction.guildId,
                     userId: interaction.user.id,
                     mode: previous?.mode || 'create',
                     scheduleId: previous?.scheduleId || null,
+                    originalStartAt: previous?.originalStartAt ?? null,
                     channelId: channel.id,
                     message,
                     messageType: previous?.messageType || 'text',
-                    embed: previous?.embed || {
-                        title: '',
-                        description: message,
-                        color: '',
-                        footer: '',
-                        imageUrl: '',
-                    },
+                    embed: previous?.messageType === 'embed'
+                        ? { ...(previous.embed || {}), description: message }
+                        : previous?.embed || {
+                            title: '',
+                            description: message,
+                            color: '',
+                            footer: '',
+                            imageUrl: '',
+                        },
                     startDate,
                     startHour,
                     startMinute,
@@ -851,7 +858,10 @@ const automessageCommand = {
                 };
 
                 const startAt = parseDraftDateTime(draft, 'start');
-                if (!startAt || startAt <= Date.now()) {
+                const unchangedExistingStart = draft.mode === 'edit'
+                    && Number.isFinite(Number(draft.originalStartAt))
+                    && startAt === Number(draft.originalStartAt);
+                if (!startAt || (!unchangedExistingStart && startAt <= Date.now())) {
                     throw new Error('Start time must be in the future. Please choose a later date/time.');
                 }
 

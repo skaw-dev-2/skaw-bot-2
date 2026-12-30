@@ -28,6 +28,7 @@ import { handleMessageManagerInteraction, isMessageManagerInteraction } from '..
 import { isSkawVerificationDashboardInteraction, handleSkawVerificationDashboardRoute } from '../services/skawVerificationDashboardService.js';
 import { isSkawRecruitmentInteraction, handleSkawRecruitmentInteraction } from '../services/skawRecruitmentService.js';
 import { isStaffRequestInteraction, handleStaffRequestInteraction } from '../services/staffRequestService.js';
+import { isDmFormInteraction, handleDmFormInteraction } from '../services/dmFormService.js';
 
 const COMMAND_ERROR_SUBTYPES = {
   warn: 'warn_failed',
@@ -66,6 +67,12 @@ export default {
       try {
         InteractionHelper.patchInteractionResponses(interaction);
         ResponseCoordinator.attach(interaction);
+
+        // Staff DM form routes user selects, string selects, buttons and modal submissions.
+        if (isDmFormInteraction(interaction)) {
+          await handleDmFormInteraction(interaction, client);
+          return;
+        }
 
         // SSRP panel and review controls remain functional after bot restarts.
         if (isSsrpInteraction(interaction)) {

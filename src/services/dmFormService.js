@@ -3,10 +3,9 @@ import {
   PermissionFlagsBits, MessageFlags, StringSelectMenuBuilder, TextInputBuilder,
   TextInputStyle, UserSelectMenuBuilder,
 } from 'discord.js';
-import { successEmbed, infoEmbed, warningEmbed } from '../utils/embeds.js';
+import { successEmbed, warningEmbed } from '../utils/embeds.js';
 import { logEvent } from '../utils/moderation.js';
 import { logger } from '../utils/logger.js';
-import { sanitizeMarkdown } from '../utils/validation.js';
 import { InteractionHelper } from '../utils/interactionHelper.js';
 
 const SESSION_TTL_MS = 20 * 60 * 1000;
@@ -23,32 +22,68 @@ export function normalizeDmEmbedColor(value = '') {
   return normalized.toUpperCase();
 }
 
-export function buildDmPayload({ session, senderTag, loggerId }) {
-  const sender = session.anonymous ? 'Message from the Staff Team' : `Message from ${senderTag}`;
-  const safeMessage = sanitizeMarkdown(String(session.message || '').trim());
-  if (!safeMessage) throw new Error('Message cannot be empty.');
-  const footerText = `You cannot reply to this message. | Logger ID: ${loggerId}`;
+export function normalizeDmAssetUrl(value = '', fieldName = 'Image URL') {
+  const input = String(value || '').trim();
+  if (!input) return undefined;
+
+  let parsed;
+  try {
+    parsed = new URL(input);
+  } catch {
+    throw new Error(fieldName + ' must be a valid public HTTP or HTTPS URL.');
+  }
+
+  if (!['http:', 'https:'].includes(parsed.protocol)) {
+    throw new Error(fieldName + ' must use HTTP or HTTPS.');
+  }
+
+  return input;
+}
+
+export function buildDmPayload({ session, senderTag }) {
+  // Preserve Discord markdown, emoji, links, code blocks and line breaks exactly as entered.
+  const message = String(session.message || '').trim();
+  if (!message) throw new Error('Message cannot be empty.');
 
   if (session.type === 'embed') {
-    if (safeMessage.length > 4096) {
-      throw new Error('The embed description is too long after formatting. Please shorten it.');
+    if (message.length > 4096) {
+      throw new Error('The embed description is too long. Please shorten it.');
     }
+
     const color = normalizeDmEmbedColor(session.color);
-    const title = String(session.title || '').trim().slice(0, 256) || sender;
-    const embed = new EmbedBuilder()
-      .setAuthor({ name: sender })
-      .setColor(color)
-      .setTitle(title)
-      .setDescription(safeMessage)
-      .setFooter({ text: footerText });
+    const title = String(session.title || '').trim().slice(0, 256);
+    const imageUrl = normalizeDmAssetUrl(session.imageUrl, 'Image URL');
+    const thumbnailUrl = normalizeDmAssetUrl(session.thumbnailUrl, 'Thumbnail URL');
+
+    // Use a plain Discord API embed object here. The shared EmbedBuilder helper
+    // sanitizes emoji/spacing globally, which must not alter a staff-authored DM.
+    const embed = {
+      color: Number.parseInt(color.slice(1), 16),
+      description: message,
+    };
+
+    if (title) embed.title = title;
+    if (!session.anonymous && senderTag) {
+      embed.author = { name: ('Message from ' + senderTag).slice(0, 256) };
+    }
+    if (imageUrl) embed.image = { url: imageUrl };
+    if (thumbnailUrl) embed.thumbnail = { url: thumbnailUrl };
+
     return { embeds: [embed], allowedMentions: { parse: [] } };
   }
 
   if (session.type !== 'text') throw new Error('Unknown DM message format.');
-  const content = `${sender}\n\n${safeMessage}\n\n${footerText}`;
+
+  const content = session.anonymous || !senderTag
+    ? message
+    : 'Message from ' + senderTag + '\n\n' + message;
+
   if (content.length > 2000) {
     throw new Error('This text is too long after formatting. Please shorten the message and try again.');
   }
+
+  // Discord renders markdown and generates previews for supported public URLs.
+  // Mention parsing stays disabled to prevent accidental @everyone/user/role pings.
   return { content, allowedMentions: { parse: [] } };
 }
 
@@ -112,59 +147,102 @@ function buildPanelPayload(sessionId, session) {
 
 function buildComposeModal(sessionId, session) {
   const modal = new ModalBuilder()
-    .setCustomId(`skaw_dm_modal:${sessionId}:${session.version || 0}`)
+    .setCustomId('skaw_dm_modal:' + sessionId + ':' + (session.version || 0))
     .setTitle(session.type === 'embed' ? 'Compose Embed DM' : 'Compose Text DM');
 
   if (session.type === 'embed') {
     const titleInput = new TextInputBuilder()
-      .setCustomId('dm_title').setLabel('Embed title')
-      .setStyle(TextInputStyle.Short).setRequired(false)
-      .setMaxLength(256).setPlaceholder('Leave blank to use the sender label');
+      .setCustomId('dm_title')
+      .setLabel('Embed title (optional)')
+      .setStyle(TextInputStyle.Short)
+      .setRequired(false)
+      .setMaxLength(256)
+      .setPlaceholder('Leave blank for no title');
     if (session.title) titleInput.setValue(session.title);
 
     const messageInput = new TextInputBuilder()
-      .setCustomId('dm_message').setLabel('Embed description')
-      .setStyle(TextInputStyle.Paragraph).setRequired(true)
-      .setMinLength(1).setMaxLength(4000)
-      .setPlaceholder('Write the message that will appear in the embed');
+      .setCustomId('dm_message')
+      .setLabel('Message / description')
+      .setStyle(TextInputStyle.Paragraph)
+      .setRequired(true)
+      .setMinLength(1)
+      .setMaxLength(4000)
+      .setPlaceholder('Markdown, emoji and links are supported');
     if (session.message) messageInput.setValue(session.message);
 
     const colorInput = new TextInputBuilder()
-      .setCustomId('dm_color').setLabel('Embed color (HEX)')
-      .setStyle(TextInputStyle.Short).setRequired(false)
-      .setMaxLength(7).setValue(session.color || DEFAULT_EMBED_COLOR)
+      .setCustomId('dm_color')
+      .setLabel('Embed color (HEX)')
+      .setStyle(TextInputStyle.Short)
+      .setRequired(false)
+      .setMaxLength(7)
+      .setValue(session.color || DEFAULT_EMBED_COLOR)
       .setPlaceholder('#1A9EF3');
 
+    const imageInput = new TextInputBuilder()
+      .setCustomId('dm_image_url')
+      .setLabel('Image URL (optional)')
+      .setStyle(TextInputStyle.Short)
+      .setRequired(false)
+      .setMaxLength(1000)
+      .setPlaceholder('https://example.com/image.png');
+    if (session.imageUrl) imageInput.setValue(session.imageUrl);
+
+    const thumbnailInput = new TextInputBuilder()
+      .setCustomId('dm_thumbnail_url')
+      .setLabel('Thumbnail URL (optional)')
+      .setStyle(TextInputStyle.Short)
+      .setRequired(false)
+      .setMaxLength(1000)
+      .setPlaceholder('https://example.com/thumbnail.png');
+    if (session.thumbnailUrl) thumbnailInput.setValue(session.thumbnailUrl);
+
+    // Discord modals allow up to five action rows; all five inputs fit.
     modal.addComponents(
       new ActionRowBuilder().addComponents(titleInput),
       new ActionRowBuilder().addComponents(messageInput),
       new ActionRowBuilder().addComponents(colorInput),
+      new ActionRowBuilder().addComponents(imageInput),
+      new ActionRowBuilder().addComponents(thumbnailInput),
     );
   } else {
     const messageInput = new TextInputBuilder()
-      .setCustomId('dm_message').setLabel('Message')
-      .setStyle(TextInputStyle.Paragraph).setRequired(true)
-      .setMinLength(1).setMaxLength(1800)
-      .setPlaceholder('Write your direct message');
+      .setCustomId('dm_message')
+      .setLabel('Message')
+      .setStyle(TextInputStyle.Paragraph)
+      .setRequired(true)
+      .setMinLength(1)
+      .setMaxLength(1800)
+      .setPlaceholder('Markdown, emoji and links are supported');
     if (session.message) messageInput.setValue(session.message);
     modal.addComponents(new ActionRowBuilder().addComponents(messageInput));
   }
+
   return modal;
 }
 
 function buildPreviewPayload(sessionId, session) {
-  const payload = buildDmPayload({ session, senderTag: session.senderTag, loggerId: session.loggerId });
-  const previewEmbed = session.type === 'embed'
-    ? payload.embeds[0]
-    : infoEmbed('Preview · Text Message', payload.content);
+  const payload = buildDmPayload({
+    session,
+    senderTag: session.senderTag,
+  });
 
   return {
-    embeds: [previewEmbed],
+    ...payload,
     components: [
       new ActionRowBuilder().addComponents(
-        new ButtonBuilder().setCustomId(`skaw_dm_send:${sessionId}:${session.version || 0}`).setLabel('Confirm & Send DM').setStyle(ButtonStyle.Success),
-        new ButtonBuilder().setCustomId(`skaw_dm_edit:${sessionId}:${session.version || 0}`).setLabel('Edit Message').setStyle(ButtonStyle.Secondary),
-        new ButtonBuilder().setCustomId(`skaw_dm_preview_cancel:${sessionId}:${session.version || 0}`).setLabel('Cancel').setStyle(ButtonStyle.Danger),
+        new ButtonBuilder()
+          .setCustomId('skaw_dm_send:' + sessionId + ':' + (session.version || 0))
+          .setLabel('Confirm & Send DM')
+          .setStyle(ButtonStyle.Success),
+        new ButtonBuilder()
+          .setCustomId('skaw_dm_edit:' + sessionId + ':' + (session.version || 0))
+          .setLabel('Edit Message')
+          .setStyle(ButtonStyle.Secondary),
+        new ButtonBuilder()
+          .setCustomId('skaw_dm_preview_cancel:' + sessionId + ':' + (session.version || 0))
+          .setLabel('Cancel')
+          .setStyle(ButtonStyle.Danger),
       ),
     ],
   };
@@ -250,7 +328,7 @@ async function handlePanelInteraction(interaction, client, sessionId, session, a
       const targetUser = await client.users.fetch(session.targetUserId);
       if (!targetUser || targetUser.bot) throw new Error('The selected recipient is not a valid member account.');
 
-      const payload = buildDmPayload({ session, senderTag: session.senderTag, loggerId: session.loggerId || interaction.id });
+      const payload = buildDmPayload({ session, senderTag: session.senderTag });
       await targetUser.send(payload);
 
       await logEvent({
@@ -318,7 +396,8 @@ export async function openDmForm(interaction) {
     title: '',
     message: '',
     color: DEFAULT_EMBED_COLOR,
-    loggerId: null,
+    imageUrl: '',
+    thumbnailUrl: '',
     version: 0,
     status: 'configuring',
   };
@@ -365,11 +444,13 @@ export async function handleDmFormInteraction(interaction, client) {
     const nextMessage = interaction.fields.getTextInputValue('dm_message')?.trim() || '';
     if (!nextMessage) return sendEphemeralNotice(interaction, 'Message cannot be empty.');
 
-    const nextSession = { ...session, message: nextMessage, loggerId: interaction.id, version: (session.version || 0) + 1, status: 'ready' };
+    const nextSession = { ...session, message: nextMessage, version: (session.version || 0) + 1, status: 'ready' };
     if (session.type === 'embed') {
       nextSession.title = interaction.fields.getTextInputValue('dm_title')?.trim() || '';
       try {
         nextSession.color = normalizeDmEmbedColor(interaction.fields.getTextInputValue('dm_color') || '');
+        nextSession.imageUrl = normalizeDmAssetUrl(interaction.fields.getTextInputValue('dm_image_url') || '', 'Image URL') || '';
+        nextSession.thumbnailUrl = normalizeDmAssetUrl(interaction.fields.getTextInputValue('dm_thumbnail_url') || '', 'Thumbnail URL') || '';
       } catch (error) {
         return sendEphemeralNotice(interaction, error.message);
       }

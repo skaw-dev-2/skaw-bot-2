@@ -9,7 +9,7 @@ export default {
     .setDMPermission(false),
   category: 'moderation',
   abuseProtection: { maxAttempts: 5, windowMs: 60_000 },
-  async execute(interaction) {
-    return openDmForm(interaction);
+  async execute(interaction, _config, client) {
+    return openDmForm(interaction, client);
   },
 };

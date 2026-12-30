@@ -5,6 +5,10 @@ import {
   buildDmPayload,
   normalizeDmAssetUrl,
   normalizeDmEmbedColor,
+  normalizeDmPreferences,
+  getDmPreferencesKey,
+  loadDmPreferences,
+  saveDmPreferences,
 } from '../services/dmFormService.js';
 
 test('the /dm slash command opens a form without inline user/message options', () => {
@@ -109,4 +113,108 @@ test('rejects invalid embed image URLs', () => {
     session: { type: 'embed', message: 'Hello', imageUrl: 'file:///etc/passwd', anonymous: true },
     senderTag: 'Staff#0001',
   }), /HTTP or HTTPS/);
+});
+
+
+test('normalizes saved DM preferences and applies safe defaults to invalid fields', () => {
+  assert.deepEqual(normalizeDmPreferences({
+    type: 'embed',
+    anonymous: true,
+    title: 'SKAW Notice',
+    color: '#0168d5',
+    imageUrl: 'https://cdn.example.com/image.png',
+    thumbnailUrl: 'https://cdn.example.com/thumb.png',
+    message: 'must not be persisted',
+    targetUserId: 'should-not-be-persisted',
+  }), {
+    type: 'embed',
+    anonymous: true,
+    title: 'SKAW Notice',
+    color: '#0168D5',
+    imageUrl: 'https://cdn.example.com/image.png',
+    thumbnailUrl: 'https://cdn.example.com/thumb.png',
+  });
+
+  assert.deepEqual(normalizeDmPreferences({
+    type: 'invalid',
+    anonymous: 'true',
+    color: 'not-a-color',
+    imageUrl: 'javascript:alert(1)',
+    thumbnailUrl: 'not-a-url',
+  }), {
+    type: 'text',
+    anonymous: false,
+    title: '',
+    color: '#1A9EF3',
+    imageUrl: '',
+    thumbnailUrl: '',
+  });
+});
+
+test('uses separate saved DM preferences for each staff member in each guild', () => {
+  assert.equal(getDmPreferencesKey('guild-a', 'staff-a'), 'guild:guild-a:dm_preferences:staff-a');
+  assert.notEqual(getDmPreferencesKey('guild-a', 'staff-a'), getDmPreferencesKey('guild-a', 'staff-b'));
+  assert.notEqual(getDmPreferencesKey('guild-a', 'staff-a'), getDmPreferencesKey('guild-b', 'staff-a'));
+});
+
+test('persists and restores DM settings without saving message content or recipient', async () => {
+  const store = new Map();
+  const client = {
+    db: {
+      async get(key, fallback = {}) {
+        return structuredClone(store.has(key) ? store.get(key) : fallback);
+      },
+      async set(key, value) {
+        store.set(key, structuredClone(value));
+        return true;
+      },
+    },
+  };
+
+  const session = {
+    type: 'embed',
+    anonymous: true,
+    title: 'SKAW Group Notice',
+    color: '#0168D5',
+    imageUrl: 'https://cdn.example.com/image.png',
+    thumbnailUrl: 'https://cdn.example.com/thumb.png',
+    message: 'private draft content',
+    targetUserId: 'target-user-id',
+  };
+
+  assert.equal(await saveDmPreferences(client, 'guild-1', 'staff-1', session), true);
+
+  const key = getDmPreferencesKey('guild-1', 'staff-1');
+  const stored = store.get(key);
+  assert.deepEqual(stored, {
+    type: 'embed',
+    anonymous: true,
+    title: 'SKAW Group Notice',
+    color: '#0168D5',
+    imageUrl: 'https://cdn.example.com/image.png',
+    thumbnailUrl: 'https://cdn.example.com/thumb.png',
+  });
+  assert.equal('message' in stored, false);
+  assert.equal('targetUserId' in stored, false);
+
+  assert.deepEqual(await loadDmPreferences(client, 'guild-1', 'staff-1'), stored);
+  assert.deepEqual(await loadDmPreferences(client, 'guild-1', 'staff-2'), {
+    type: 'text',
+    anonymous: false,
+    title: '',
+    color: '#1A9EF3',
+    imageUrl: '',
+    thumbnailUrl: '',
+  });
+});
+
+test('falls back to defaults when the preferences database is unavailable', async () => {
+  assert.deepEqual(await loadDmPreferences({}, 'guild-1', 'staff-1'), {
+    type: 'text',
+    anonymous: false,
+    title: '',
+    color: '#1A9EF3',
+    imageUrl: '',
+    thumbnailUrl: '',
+  });
 });

@@ -40,6 +40,96 @@ export function normalizeDmAssetUrl(value = '', fieldName = 'Image URL') {
   return input;
 }
 
+const DM_PREFERENCES_KEY_PREFIX = 'guild:';
+
+export function getDmPreferencesKey(guildId, userId) {
+  return DM_PREFERENCES_KEY_PREFIX + guildId + ':dm_preferences:' + userId;
+}
+
+export function normalizeDmPreferences(value = {}) {
+  const source = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+  const type = source.type === 'embed' ? 'embed' : 'text';
+  let color = DEFAULT_EMBED_COLOR;
+  let imageUrl = '';
+  let thumbnailUrl = '';
+
+  try {
+    color = normalizeDmEmbedColor(source.color || DEFAULT_EMBED_COLOR);
+  } catch {
+    color = DEFAULT_EMBED_COLOR;
+  }
+
+  try {
+    imageUrl = normalizeDmAssetUrl(source.imageUrl || '', 'Image URL') || '';
+  } catch {
+    imageUrl = '';
+  }
+
+  try {
+    thumbnailUrl = normalizeDmAssetUrl(source.thumbnailUrl || '', 'Thumbnail URL') || '';
+  } catch {
+    thumbnailUrl = '';
+  }
+
+  return {
+    type,
+    anonymous: source.anonymous === true,
+    title: String(source.title || '').trim().slice(0, 256),
+    color,
+    imageUrl,
+    thumbnailUrl,
+  };
+}
+
+export async function loadDmPreferences(client, guildId, userId) {
+  const defaults = normalizeDmPreferences();
+  if (!client?.db || typeof client.db.get !== 'function') return defaults;
+
+  try {
+    const stored = await client.db.get(getDmPreferencesKey(guildId, userId), {});
+    let parsed = stored;
+    if (typeof stored === 'string') {
+      try {
+        parsed = JSON.parse(stored);
+      } catch {
+        parsed = {};
+      }
+    }
+    return normalizeDmPreferences(parsed);
+  } catch (error) {
+    logger.warn('Failed to load saved DM preferences:', {
+      error: error?.message || error,
+      guildId,
+      userId,
+    });
+    return defaults;
+  }
+}
+
+export async function saveDmPreferences(client, guildId, userId, settings) {
+  if (!client?.db || typeof client.db.set !== 'function') return false;
+
+  // Explicit allow-list: never store the message body, recipient, or active form/session data.
+  const preferences = normalizeDmPreferences(settings);
+
+  try {
+    const result = await client.db.set(getDmPreferencesKey(guildId, userId), preferences);
+    if (result === false) throw new Error('Database rejected the DM preferences update.');
+    return true;
+  } catch (error) {
+    logger.warn('Failed to save DM preferences:', {
+      error: error?.message || error,
+      guildId,
+      userId,
+    });
+    return false;
+  }
+}
+
+async function persistSessionPreferences(client, session) {
+  return saveDmPreferences(client, session.guildId, session.ownerId, session);
+}
+
 export function buildDmPayload({ session, senderTag }) {
   // Preserve Discord markdown, emoji, links, code blocks and line breaks exactly as entered.
   const message = String(session.message || '').trim();
@@ -295,12 +385,16 @@ async function handlePanelInteraction(interaction, client, sessionId, session, a
     const selectedType = interaction.values?.[0];
     if (!['text', 'embed'].includes(selectedType)) return sendEphemeralNotice(interaction, 'Please choose a valid message format.');
     session.type = selectedType;
-    return updatePanel(interaction, sessionId, session);
+    const updated = await updatePanel(interaction, sessionId, session);
+    await persistSessionPreferences(client, session);
+    return updated;
   }
 
   if (action === 'skaw_dm_toggle') {
     session.anonymous = !session.anonymous;
-    return updatePanel(interaction, sessionId, session);
+    const updated = await updatePanel(interaction, sessionId, session);
+    await persistSessionPreferences(client, session);
+    return updated;
   }
 
   if (action === 'skaw_dm_compose' || action === 'skaw_dm_edit') {
@@ -377,12 +471,18 @@ async function handlePanelInteraction(interaction, client, sessionId, session, a
   }
 }
 
-export async function openDmForm(interaction) {
+export async function openDmForm(interaction, client) {
   const now = Date.now();
   for (const [id, existing] of sessions) {
     if (now - existing.createdAt > SESSION_TTL_MS) sessions.delete(id);
   }
 
+  const deferSuccess = await InteractionHelper.safeDefer(interaction, {
+    flags: MessageFlags.Ephemeral,
+  });
+  if (!deferSuccess) return false;
+
+  const preferences = await loadDmPreferences(client, interaction.guildId, interaction.user.id);
   const sessionId = interaction.id;
   const session = {
     ownerId: interaction.user.id,
@@ -391,19 +491,19 @@ export async function openDmForm(interaction) {
     createdAt: now,
     targetUserId: null,
     targetUserLabel: null,
-    type: 'text',
-    anonymous: false,
-    title: '',
+    type: preferences.type,
+    anonymous: preferences.anonymous,
+    title: preferences.title,
     message: '',
-    color: DEFAULT_EMBED_COLOR,
-    imageUrl: '',
-    thumbnailUrl: '',
+    color: preferences.color,
+    imageUrl: preferences.imageUrl,
+    thumbnailUrl: preferences.thumbnailUrl,
     version: 0,
     status: 'configuring',
   };
   sessions.set(sessionId, session);
 
-  const sent = await InteractionHelper.safeReply(interaction, {
+  const sent = await InteractionHelper.safeEditReply(interaction, {
     ...buildPanelPayload(sessionId, session),
     flags: MessageFlags.Ephemeral,
   });
@@ -459,7 +559,9 @@ export async function handleDmFormInteraction(interaction, client) {
     try {
       const preview = buildPreviewPayload(sessionId, nextSession);
       Object.assign(session, nextSession);
-      return await InteractionHelper.safeReply(interaction, { ...preview, flags: MessageFlags.Ephemeral });
+      const previewSent = await InteractionHelper.safeReply(interaction, { ...preview, flags: MessageFlags.Ephemeral });
+      await persistSessionPreferences(client, session);
+      return previewSent;
     } catch (error) {
       return sendEphemeralNotice(interaction, error.message);
     }

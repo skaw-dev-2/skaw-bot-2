@@ -84,7 +84,7 @@ test('rejects malformed, impossible, too-soon and too-distant schedule times', (
 });
 
 test('formats schedule dates in Asia/Jakarta', () => {
-  assert.match(formatMassDmDateTime(Date.UTC(2027, 0, 1, 12, 30)), /2 Januari 2027/);
+  assert.match(formatMassDmDateTime(Date.UTC(2027, 0, 1, 12, 30)), /1 Januari 2027/);
   assert.match(formatMassDmDateTime(Date.UTC(2027, 0, 1, 12, 30)), /19\.30 WIB/);
 });
 

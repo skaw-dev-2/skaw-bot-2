@@ -15,9 +15,9 @@ import {
 } from '../services/massDmService.js';
 import massDmCommand from '../commands/Moderation/massdm.js';
 
-test('registers one /massdm command with campaign and subscriber management subcommands', () => {
+test('registers one /massdm command that opens a single control panel without subcommands', () => {
   assert.equal(massDmCommand.data.name, 'massdm');
-  assert.deepEqual(massDmCommand.data.options.map(option => option.name), ['create', 'subscription-panel', 'subscribers', 'list', 'cancel']);
+  assert.equal(massDmCommand.data.options.length, 0);
 });
 
 test('uses separate persistent keys for subscribers and campaign records per guild', () => {
@@ -114,4 +114,22 @@ test('delivery summary counts pending, sent, failed, skipped, and uncertain sepa
     d: { status: 'skipped' }, e: { status: 'uncertain' },
   } });
   assert.deepEqual(summary, { total: 5, pending: 1, attempting: 0, sent: 1, failed: 1, skipped: 1, uncertain: 1 });
+});
+
+
+test('massdm single panel includes campaign and audience management actions', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const serviceSource = await readFile(new URL('../services/massDmService.js', import.meta.url), 'utf8');
+  for (const action of [
+    'skaw_massdm_publish',
+    'skaw_massdm_refresh',
+    'skaw_massdm_history',
+    'skaw_massdm_cancel_campaign',
+  ]) {
+    assert.ok(serviceSource.includes(action), 'Missing panel action: ' + action);
+  }
+});
+
+test('massdm slash command contains no subcommand options', () => {
+  assert.equal(massDmCommand.data.toJSON().options?.length || 0, 0);
 });

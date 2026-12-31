@@ -183,7 +183,7 @@ function buildFormEmbed(session, subscriberCount) {
   return new EmbedBuilder()
     .setColor(0x1A9EF3)
     .setTitle('SKAW GROUP | Mass DM Campaign')
-    .setDescription('Create one message for members who explicitly subscribed to SKAW Group DM Updates. Send now or schedule it in WIB.')
+    .setDescription('Create one message for members who explicitly subscribed to SKAW Group DM Updates. Choose the format, compose the message, then send now or schedule it in WIB. Use the buttons below to publish subscriptions, refresh the audience, view campaign history or cancel a scheduled campaign.')
     .addFields(
       { name: 'Eligible audience', value: subscriberCount.toLocaleString('en-US') + ' opted-in member(s)', inline: true },
       { name: 'Message format', value: session.type === 'embed' ? 'Embed Message' : 'Text Message', inline: true },
@@ -208,7 +208,13 @@ function buildFormPayload(sessionId, session, count) {
       new ActionRowBuilder().addComponents(
         new ButtonBuilder().setCustomId('skaw_massdm_compose:' + sessionId).setLabel('Compose Message').setStyle(ButtonStyle.Primary),
         new ButtonBuilder().setCustomId('skaw_massdm_toggle:' + sessionId).setLabel(session.anonymous ? 'Anonymous: ON' : 'Anonymous: OFF').setStyle(session.anonymous ? ButtonStyle.Success : ButtonStyle.Secondary),
-        new ButtonBuilder().setCustomId('skaw_massdm_cancel:' + sessionId).setLabel('Cancel').setStyle(ButtonStyle.Danger),
+        new ButtonBuilder().setCustomId('skaw_massdm_cancel:' + sessionId).setLabel('Close Panel').setStyle(ButtonStyle.Danger),
+      ),
+      new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId('skaw_massdm_publish:' + sessionId).setLabel('Publish Subscribe Panel').setStyle(ButtonStyle.Success),
+        new ButtonBuilder().setCustomId('skaw_massdm_refresh:' + sessionId).setLabel('Refresh Audience').setStyle(ButtonStyle.Secondary),
+        new ButtonBuilder().setCustomId('skaw_massdm_history:' + sessionId).setLabel('Campaign History').setStyle(ButtonStyle.Secondary),
+        new ButtonBuilder().setCustomId('skaw_massdm_cancel_campaign:' + sessionId + ':' + (session.version || 0)).setLabel('Cancel Scheduled').setStyle(ButtonStyle.Danger),
       ),
     ],
   };
@@ -267,6 +273,21 @@ function buildScheduleModal(sessionId, session) {
   return new ModalBuilder()
     .setCustomId('skaw_massdm_schedule:' + sessionId + ':' + (session.version || 0))
     .setTitle('Schedule Mass DM')
+    .addComponents(new ActionRowBuilder().addComponents(input));
+}
+
+function buildCancelCampaignModal(sessionId, session) {
+  const input = new TextInputBuilder()
+    .setCustomId('massdm_campaign_id')
+    .setLabel('Campaign ID to cancel')
+    .setStyle(TextInputStyle.Short)
+    .setRequired(true)
+    .setMinLength(8)
+    .setMaxLength(40)
+    .setPlaceholder('mdm_xxxxxxxxxxxx');
+  return new ModalBuilder()
+    .setCustomId('skaw_massdm_cancel_campaign_modal:' + sessionId + ':' + (session.version || 0))
+    .setTitle('Cancel Scheduled Campaign')
     .addComponents(new ActionRowBuilder().addComponents(input));
 }
 
@@ -338,7 +359,7 @@ async function storeAndAcknowledgeCampaign(interaction, client, session, schedul
     embeds: [successEmbed(
       isScheduled ? 'Mass DM Scheduled' : 'Mass DM Queued',
       'Campaign ID: ' + campaign.id + '\nSchedule: ' + formatMassDmDateTime(scheduledAt) +
-      '\nAudience: opted-in members only.\n\nUse /massdm list to track delivery.',
+      '\nAudience: opted-in members only.\n\nReopen /massdm and choose Campaign History to track delivery.',
     )],
     flags: MessageFlags.Ephemeral,
   });
@@ -365,6 +386,7 @@ export async function openMassDmForm(interaction, client) {
     ownerId: interaction.user.id,
     creatorTag: interaction.user.tag || interaction.user.username,
     guildId: interaction.guildId,
+    channelId: interaction.channelId,
     createdAt: now,
     type: 'text',
     anonymous: true,
@@ -427,6 +449,47 @@ async function handleFormButton(interaction, client, session, action) {
     return InteractionHelper.safeShowModal(interaction, buildComposeModal(sessionId, session));
   }
 
+  if (action === 'skaw_massdm_refresh') {
+    const subscribers = await getMassDmSubscribers(client, session.guildId);
+    return interaction.update(buildFormPayload(sessionId, session, subscribers.length));
+  }
+
+  if (action === 'skaw_massdm_publish') {
+    try {
+      const channel = await client.channels.fetch(session.channelId);
+      if (!channel || channel.guildId !== session.guildId || !channel.isTextBased?.() || typeof channel.send !== 'function') {
+        return sendEphemeral(interaction, 'The original channel is no longer available for publishing the Subscribe panel.');
+      }
+      await channel.send({
+        embeds: [buildOptInPanelEmbed()],
+        components: buildOptInPanelComponents(session.guildId),
+      });
+      return sendEphemeral(interaction, 'The SKAW DM Updates Subscribe panel has been published in <#' + channel.id + '>.');
+    } catch (error) {
+      logger.error('Mass DM opt-in panel publish failed:', { error, guildId: session.guildId, channelId: session.channelId });
+      return sendEphemeral(interaction, 'Could not publish the Subscribe panel. Check the bot channel permissions and try again.');
+    }
+  }
+
+  if (action === 'skaw_massdm_history') {
+    const campaigns = await getGuildMassDmCampaigns(client, session.guildId);
+    if (!campaigns.length) return sendEphemeral(interaction, 'No Mass DM campaigns have been created yet.');
+    const lines = campaigns.slice(-10).reverse().map(campaign => {
+      const stats = summarizeMassDmDeliveries(campaign);
+      return '**' + campaign.id + '** · ' + String(campaign.status || 'unknown').toUpperCase() +
+        '\nSchedule: ' + formatMassDmDateTime(campaign.scheduledAt) +
+        '\nFormat: ' + (campaign.type === 'embed' ? 'Embed' : 'Text') +
+        '\nAudience: ' + (campaign.recipientIds?.length || 'Not started') +
+        ' · Sent: ' + stats.sent + ' · Failed: ' + stats.failed +
+        ' · Skipped: ' + stats.skipped + ' · Uncertain: ' + stats.uncertain;
+    });
+    return sendEphemeral(interaction, lines.join('\n\n').slice(0, 1900));
+  }
+
+  if (action === 'skaw_massdm_cancel_campaign') {
+    return InteractionHelper.safeShowModal(interaction, buildCancelCampaignModal(sessionId, session));
+  }
+
   if (action === 'skaw_massdm_cancel' || action === 'skaw_massdm_preview_cancel') {
     sessions.delete(sessionId);
     return interaction.update({ content: 'Mass DM form cancelled. No campaign was created.', embeds: [], components: [] });
@@ -462,11 +525,12 @@ export async function handleMassDmInteraction(interaction, client) {
   try { requireManageGuild(interaction); } catch (error) { return sendEphemeral(interaction, error.message); }
 
   const session = getSession(interaction);
-  if (!session) return sendEphemeral(interaction, 'This Mass DM form has expired. Run /massdm create again.');
+  if (!session) return sendEphemeral(interaction, 'This Mass DM panel has expired. Run /massdm again to open a new panel.');
   const sessionId = parts[1] || '';
   const versioned = new Set([
     'skaw_massdm_send', 'skaw_massdm_edit', 'skaw_massdm_schedule_open',
     'skaw_massdm_preview_cancel', 'skaw_massdm_modal', 'skaw_massdm_schedule',
+    'skaw_massdm_cancel_campaign', 'skaw_massdm_cancel_campaign_modal',
   ]);
   if (versioned.has(action) && Number(parts[2]) !== (session.version || 0)) {
     return sendEphemeral(interaction, 'This preview is out of date. Open the latest Mass DM form again.');
@@ -496,6 +560,21 @@ export async function handleMassDmInteraction(interaction, client) {
       }
     }
 
+    if (action === 'skaw_massdm_cancel_campaign_modal') {
+      const campaignId = interaction.fields.getTextInputValue('massdm_campaign_id')?.trim() || '';
+      const campaigns = await getGuildMassDmCampaigns(client, session.guildId);
+      const campaign = campaigns.find(item => item.id === campaignId);
+      if (!campaign) return sendEphemeral(interaction, 'Campaign not found. Check the ID in Campaign History.');
+      if (campaign.status !== 'scheduled') {
+        return sendEphemeral(interaction, 'Only a campaign that has not started can be cancelled. Current status: ' + String(campaign.status).toUpperCase() + '.');
+      }
+      campaign.status = 'cancelled';
+      campaign.cancelledAt = Date.now();
+      campaign.cancelledBy = interaction.user.id;
+      await saveGuildMassDmCampaigns(client, session.guildId, campaigns);
+      return sendEphemeral(interaction, 'Campaign ' + campaignId + ' has been cancelled. No DMs were sent.');
+    }
+
     if (action === 'skaw_massdm_schedule') {
       if (session.status !== 'ready') return sendEphemeral(interaction, 'This draft is no longer ready to schedule.');
       let scheduledAt;
@@ -523,65 +602,7 @@ export async function handleMassDmInteraction(interaction, client) {
 
 export async function handleMassDmCommand(interaction, client) {
   requireManageGuild(interaction);
-  const subcommand = interaction.options.getSubcommand();
-  if (subcommand === 'create') return openMassDmForm(interaction, client);
-
-  await InteractionHelper.safeDefer(interaction, { flags: MessageFlags.Ephemeral });
-
-  if (subcommand === 'subscription-panel') {
-    if (!interaction.channel?.isTextBased?.() || typeof interaction.channel.send !== 'function') {
-      return InteractionHelper.safeEditReply(interaction, { content: 'This channel cannot publish a subscription panel.' });
-    }
-    await interaction.channel.send({
-      embeds: [buildOptInPanelEmbed()],
-      components: buildOptInPanelComponents(interaction.guildId),
-    });
-    return InteractionHelper.safeEditReply(interaction, {
-      embeds: [successEmbed('Subscription Panel Published', 'The opt-in panel is now available in this channel. Members can subscribe or unsubscribe at any time.')],
-      components: [],
-      flags: MessageFlags.Ephemeral,
-    });
-  }
-
-  if (subcommand === 'list') {
-    const campaigns = await getGuildMassDmCampaigns(client, interaction.guildId);
-    if (!campaigns.length) return InteractionHelper.safeEditReply(interaction, { embeds: [infoEmbed('Mass DM Campaigns', 'No campaigns have been created yet.')] });
-    const lines = campaigns.slice(-10).reverse().map(campaign => {
-      const stats = summarizeMassDmDeliveries(campaign);
-      const audience = campaign.recipientIds?.length || 0;
-      return '**' + campaign.id + '** · ' + String(campaign.status || 'unknown').toUpperCase() +
-        '\nSchedule: ' + formatMassDmDateTime(campaign.scheduledAt) +
-        '\nFormat: ' + (campaign.type === 'embed' ? 'Embed' : 'Text') +
-        '\nAudience: ' + (audience || 'Captured when sending starts') +
-        ' · Sent: ' + stats.sent + ' · Failed: ' + stats.failed +
-        ' · Skipped: ' + stats.skipped + ' · Uncertain: ' + stats.uncertain;
-    });
-    return InteractionHelper.safeEditReply(interaction, { embeds: [infoEmbed('Recent Mass DM Campaigns', lines.join('\n\n').slice(0, 4000))] });
-  }
-
-  if (subcommand === 'subscribers') {
-    const subscribers = await getMassDmSubscribers(client, interaction.guildId);
-    return InteractionHelper.safeEditReply(interaction, {
-      embeds: [infoEmbed('DM Updates Subscribers', 'Currently opted-in members: **' + subscribers.length.toLocaleString('en-US') + '**.')],
-    });
-  }
-
-  if (subcommand === 'cancel') {
-    const id = interaction.options.getString('id', true);
-    const campaigns = await getGuildMassDmCampaigns(client, interaction.guildId);
-    const campaign = campaigns.find(item => item.id === id);
-    if (!campaign) return InteractionHelper.safeEditReply(interaction, { embeds: [warningEmbed('Campaign Not Found', 'Check the campaign ID with /massdm list.')] });
-    if (campaign.status !== 'scheduled') {
-      return InteractionHelper.safeEditReply(interaction, { embeds: [warningEmbed('Cannot Cancel', 'Only a campaign that has not started can be cancelled.')] });
-    }
-    campaign.status = 'cancelled';
-    campaign.cancelledAt = Date.now();
-    campaign.cancelledBy = interaction.user.id;
-    await saveGuildMassDmCampaigns(client, interaction.guildId, campaigns);
-    return InteractionHelper.safeEditReply(interaction, { embeds: [successEmbed('Campaign Cancelled', 'Campaign ' + id + ' has been cancelled. No DMs were sent.')] });
-  }
-
-  return InteractionHelper.safeEditReply(interaction, { content: 'Unknown Mass DM action.' });
+  return openMassDmForm(interaction, client);
 }
 
 async function persistCampaignState(client, guildId, campaign) {

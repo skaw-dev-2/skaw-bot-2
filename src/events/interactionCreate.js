@@ -29,6 +29,7 @@ import { isSkawVerificationDashboardInteraction, handleSkawVerificationDashboard
 import { isSkawRecruitmentInteraction, handleSkawRecruitmentInteraction } from '../services/skawRecruitmentService.js';
 import { isStaffRequestInteraction, handleStaffRequestInteraction } from '../services/staffRequestService.js';
 import { isDmFormInteraction, handleDmFormInteraction } from '../services/dmFormService.js';
+import { isMassDmInteraction, handleMassDmInteraction } from '../services/massDmService.js';
 
 const COMMAND_ERROR_SUBTYPES = {
   warn: 'warn_failed',
@@ -71,6 +72,12 @@ export default {
         // Staff DM form routes user selects, string selects, buttons and modal submissions.
         if (isDmFormInteraction(interaction)) {
           await handleDmFormInteraction(interaction, client);
+          return;
+        }
+
+        // Mass DM opt-in controls and campaign form components are routed persistently.
+        if (isMassDmInteraction(interaction)) {
+          await handleMassDmInteraction(interaction, client);
           return;
         }
 

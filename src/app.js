@@ -19,6 +19,7 @@ import { runSafeTask, handleTaskError, ErrorCodes } from './utils/errorHandler.j
 import { initializeMusic } from './services/music/riffySetup.js';
 import { shutdownMusic } from './services/music/playerHandler.js';
 import { stopAutoMessageScheduler } from './services/autoMessageService.js';
+import { startMassDmScheduler, stopMassDmScheduler } from './services/massDmService.js';
 import pkg from '../package.json' with { type: 'json' };
 import { EXPECTED_SCHEMA_VERSION, EXPECTED_SCHEMA_LABEL } from './config/database/schemaVersion.js';
 import { createWebsiteWebhookHandler } from './integrations/websiteWebhook.js';
@@ -108,6 +109,7 @@ class SkawGroupBot extends Client {
       );
       
       this.setupCronJobs();
+      startMassDmScheduler(this);
 
       // Run SSRP roster reconciliation immediately after Discord login; the minute
       // cron remains as the periodic recovery/sync mechanism.
@@ -376,6 +378,7 @@ class SkawGroupBot extends Client {
       
       logger.info('Stopping Auto Message scheduler...');
       stopAutoMessageScheduler(this);
+      stopMassDmScheduler(this);
       logger.info('✅ Auto Message scheduler stopped');
 
       logger.info('Stopping cron jobs...');

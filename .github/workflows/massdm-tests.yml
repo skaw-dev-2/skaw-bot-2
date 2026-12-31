@@ -1,0 +1,32 @@
+name: Mass DM Tests
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/services/massDmService.js'
+      - 'src/commands/Moderation/massdm.js'
+      - 'src/events/interactionCreate.js'
+      - 'src/app.js'
+      - 'src/tests/massDmService.test.js'
+      - '.github/workflows/massdm-tests.yml'
+  pull_request:
+    paths:
+      - 'src/services/massDmService.js'
+      - 'src/commands/Moderation/massdm.js'
+      - 'src/events/interactionCreate.js'
+      - 'src/app.js'
+      - 'src/tests/massDmService.test.js'
+      - '.github/workflows/massdm-tests.yml'
+
+jobs:
+  massdm-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: node --test src/tests/massDmService.test.js

@@ -128,7 +128,7 @@ export function buildMassBroadcastPayload(campaign) {
   const payload = buildMassDmPayload(campaign);
   return {
     ...payload,
-    content: payload.content ? '@everyone\\n\\n' + payload.content : '@everyone',
+    content: payload.content ? '@everyone\n\n' + payload.content : '@everyone',
     allowedMentions: { parse: ['everyone'] },
   };
 }
@@ -369,13 +369,13 @@ async function storeAndAcknowledgeCampaign(interaction, client, session, schedul
   const isScheduled = scheduledAt > Date.now() + 1000;
   await InteractionHelper.safeEditReply(interaction, {
     embeds: [successEmbed(
-      isScheduled ? 'Mass DM Scheduled' : 'Mass DM Queued',
+      isScheduled ? 'Mass Broadcast Scheduled' : 'Mass Broadcast Queued',
       'Campaign ID: ' + campaign.id + '\nSchedule: ' + formatMassDmDateTime(scheduledAt) +
       '\nDestination: <#' + session.targetChannelId + '>\nNotification: @everyone\n\nReopen /massdm and choose Campaign History to track publication status.',
     )],
     flags: MessageFlags.Ephemeral,
   });
-  if (!isScheduled) processMassDmCampaigns(client).catch(error => logger.error('Immediate Mass DM processing failed:', error));
+  if (!isScheduled) processMassDmCampaigns(client).catch(error => logger.error('Immediate Mass Broadcast processing failed:', error));
 }
 
 function requireManageGuild(interaction) {
@@ -487,12 +487,12 @@ async function handleFormButton(interaction, client, session, action) {
     const lines = campaigns.slice(-10).reverse().map(campaign => {
       const stats = summarizeMassDmDeliveries(campaign);
       const destination = campaign.deliveryMode === 'channel_broadcast'
-        ? 'Channel: <#' + campaign.targetChannelId + '>\\nPublished: ' + stats.sent + ' · Failed: ' + stats.failed + ' · Uncertain: ' + stats.uncertain
+        ? 'Channel: <#' + campaign.targetChannelId + '>\nPublished: ' + stats.sent + ' · Failed: ' + stats.failed + ' · Uncertain: ' + stats.uncertain
         : 'Audience: ' + (campaign.recipientIds?.length || 'Not started') + ' · Sent: ' + stats.sent + ' · Failed: ' + stats.failed + ' · Skipped: ' + stats.skipped + ' · Uncertain: ' + stats.uncertain;
       return '**' + campaign.id + '** · ' + String(campaign.status || 'unknown').toUpperCase() +
-        '\\nSchedule: ' + formatMassDmDateTime(campaign.scheduledAt) +
-        '\\nFormat: ' + (campaign.type === 'embed' ? 'Embed' : 'Text') +
-        '\\n' + destination;
+        '\nSchedule: ' + formatMassDmDateTime(campaign.scheduledAt) +
+        '\nFormat: ' + (campaign.type === 'embed' ? 'Embed' : 'Text') +
+        '\n' + destination;
     });
     return sendEphemeral(interaction, lines.join('\n\n').slice(0, 1900));
   }
@@ -503,7 +503,7 @@ async function handleFormButton(interaction, client, session, action) {
 
   if (action === 'skaw_massdm_cancel' || action === 'skaw_massdm_preview_cancel') {
     sessions.delete(sessionId);
-    return interaction.update({ content: 'Mass DM form cancelled. No campaign was created.', embeds: [], components: [] });
+    return interaction.update({ content: 'Mass Broadcast form cancelled. No campaign was created.', embeds: [], components: [] });
   }
 
   if (action === 'skaw_massdm_send') {

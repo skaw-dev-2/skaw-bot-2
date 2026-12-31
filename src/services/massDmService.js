@@ -124,6 +124,15 @@ export function buildMassDmPayload(campaign) {
   return { content, allowedMentions: { parse: [] } };
 }
 
+export function buildMassBroadcastPayload(campaign) {
+  const payload = buildMassDmPayload(campaign);
+  return {
+    ...payload,
+    content: payload.content ? '@everyone\\n\\n' + payload.content : '@everyone',
+    allowedMentions: { parse: ['everyone'] },
+  };
+}
+
 export function parseMassDmScheduleAt(value, now = Date.now()) {
   const match = String(value || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})\s+(\d{2}):(\d{2})$/);
   if (!match) throw new Error('Use the format YYYY-MM-DD HH:mm in WIB (Asia/Jakarta).');
@@ -179,22 +188,25 @@ function buildOptInPanelComponents(guildId) {
   )];
 }
 
-function buildFormEmbed(session, subscriberCount) {
+function buildFormEmbed(session) {
   return new EmbedBuilder()
     .setColor(0x1A9EF3)
-    .setTitle('SKAW GROUP | Mass DM Campaign')
-    .setDescription('Create one message for members who explicitly subscribed to SKAW Group DM Updates. Choose the format, compose the message, then send now or schedule it in WIB. Use the buttons below to publish subscriptions, refresh the audience, view campaign history or cancel a scheduled campaign.')
+    .setTitle('SKAW GROUP | Mass Broadcast')
+    .setDescription(
+      'Compose one Text or Embed announcement and publish it to the channel where you opened /massdm. ' +
+      'The broadcast includes an @everyone notification. Campaign History tracks whether the channel message was published or failed; it cannot confirm individual members have read it.',
+    )
     .addFields(
-      { name: 'Eligible audience', value: subscriberCount.toLocaleString('en-US') + ' opted-in member(s)', inline: true },
+      { name: 'Destination channel', value: '<#' + session.targetChannelId + '>', inline: true },
       { name: 'Message format', value: session.type === 'embed' ? 'Embed Message' : 'Text Message', inline: true },
       { name: 'Sender identity', value: session.anonymous ? 'Anonymous' : 'Show staff identity', inline: false },
     )
-    .setFooter({ text: 'A preview and explicit confirmation are required before sending.' });
+    .setFooter({ text: 'Review the preview and confirm before publishing.' });
 }
 
-function buildFormPayload(sessionId, session, count) {
+function buildFormPayload(sessionId, session) {
   return {
-    embeds: [buildFormEmbed(session, count)],
+    embeds: [buildFormEmbed(session)],
     components: [
       new ActionRowBuilder().addComponents(
         new StringSelectMenuBuilder()
@@ -211,8 +223,6 @@ function buildFormPayload(sessionId, session, count) {
         new ButtonBuilder().setCustomId('skaw_massdm_cancel:' + sessionId).setLabel('Close Panel').setStyle(ButtonStyle.Danger),
       ),
       new ActionRowBuilder().addComponents(
-        new ButtonBuilder().setCustomId('skaw_massdm_publish:' + sessionId).setLabel('Publish Subscribe Panel').setStyle(ButtonStyle.Success),
-        new ButtonBuilder().setCustomId('skaw_massdm_refresh:' + sessionId).setLabel('Refresh Audience').setStyle(ButtonStyle.Secondary),
         new ButtonBuilder().setCustomId('skaw_massdm_history:' + sessionId).setLabel('Campaign History').setStyle(ButtonStyle.Secondary),
         new ButtonBuilder().setCustomId('skaw_massdm_cancel_campaign:' + sessionId + ':' + (session.version || 0)).setLabel('Cancel Scheduled').setStyle(ButtonStyle.Danger),
       ),
@@ -272,7 +282,7 @@ function buildScheduleModal(sessionId, session) {
     .setMinLength(16).setMaxLength(16).setPlaceholder('2027-01-01 19:30');
   return new ModalBuilder()
     .setCustomId('skaw_massdm_schedule:' + sessionId + ':' + (session.version || 0))
-    .setTitle('Schedule Mass DM')
+    .setTitle('Schedule Mass Broadcast')
     .addComponents(new ActionRowBuilder().addComponents(input));
 }
 
@@ -292,7 +302,7 @@ function buildCancelCampaignModal(sessionId, session) {
 }
 
 function buildPreviewPayload(sessionId, session) {
-  const payload = buildMassDmPayload(session);
+  const payload = buildMassBroadcastPayload(session);
   return {
     ...payload,
     components: [new ActionRowBuilder().addComponents(
@@ -342,6 +352,8 @@ function createCampaignRecord(session, scheduledAt) {
     color: normalizeMassDmColor(session.color),
     imageUrl: normalizeMassDmUrl(session.imageUrl, 'Image URL'),
     thumbnailUrl: normalizeMassDmUrl(session.thumbnailUrl, 'Thumbnail URL'),
+    deliveryMode: 'channel_broadcast',
+    targetChannelId: session.targetChannelId,
     scheduledAt,
     status: 'scheduled',
     recipientIds: [],
@@ -359,7 +371,7 @@ async function storeAndAcknowledgeCampaign(interaction, client, session, schedul
     embeds: [successEmbed(
       isScheduled ? 'Mass DM Scheduled' : 'Mass DM Queued',
       'Campaign ID: ' + campaign.id + '\nSchedule: ' + formatMassDmDateTime(scheduledAt) +
-      '\nAudience: opted-in members only.\n\nReopen /massdm and choose Campaign History to track delivery.',
+      '\nDestination: <#' + session.targetChannelId + '>\nNotification: @everyone\n\nReopen /massdm and choose Campaign History to track publication status.',
     )],
     flags: MessageFlags.Ephemeral,
   });
@@ -380,13 +392,14 @@ export async function openMassDmForm(interaction, client) {
   const deferred = await InteractionHelper.safeDefer(interaction, { flags: MessageFlags.Ephemeral });
   if (!deferred) return false;
 
-  const subscribers = await getMassDmSubscribers(client, interaction.guildId);
   const sessionId = interaction.id;
   const session = {
     ownerId: interaction.user.id,
     creatorTag: interaction.user.tag || interaction.user.username,
     guildId: interaction.guildId,
     channelId: interaction.channelId,
+    targetChannelId: interaction.channelId,
+    deliveryMode: 'channel_broadcast',
     createdAt: now,
     type: 'text',
     anonymous: true,
@@ -400,7 +413,7 @@ export async function openMassDmForm(interaction, client) {
   };
   sessions.set(sessionId, session);
   return InteractionHelper.safeEditReply(interaction, {
-    ...buildFormPayload(sessionId, session, subscribers.length),
+    ...buildFormPayload(sessionId, session),
     flags: MessageFlags.Ephemeral,
   });
 }
@@ -435,14 +448,12 @@ async function handleFormButton(interaction, client, session, action) {
     const value = interaction.values?.[0];
     if (!['text', 'embed'].includes(value)) return sendEphemeral(interaction, 'Choose a valid message format.');
     session.type = value;
-    const count = (await getMassDmSubscribers(client, session.guildId)).length;
-    return interaction.update(buildFormPayload(sessionId, session, count));
+    return interaction.update(buildFormPayload(sessionId, session));
   }
 
   if (action === 'skaw_massdm_toggle') {
     session.anonymous = !session.anonymous;
-    const count = (await getMassDmSubscribers(client, session.guildId)).length;
-    return interaction.update(buildFormPayload(sessionId, session, count));
+    return interaction.update(buildFormPayload(sessionId, session));
   }
 
   if (action === 'skaw_massdm_compose' || action === 'skaw_massdm_edit') {
@@ -450,8 +461,7 @@ async function handleFormButton(interaction, client, session, action) {
   }
 
   if (action === 'skaw_massdm_refresh') {
-    const subscribers = await getMassDmSubscribers(client, session.guildId);
-    return interaction.update(buildFormPayload(sessionId, session, subscribers.length));
+    return interaction.update(buildFormPayload(sessionId, session));
   }
 
   if (action === 'skaw_massdm_publish') {
@@ -476,12 +486,13 @@ async function handleFormButton(interaction, client, session, action) {
     if (!campaigns.length) return sendEphemeral(interaction, 'No Mass DM campaigns have been created yet.');
     const lines = campaigns.slice(-10).reverse().map(campaign => {
       const stats = summarizeMassDmDeliveries(campaign);
+      const destination = campaign.deliveryMode === 'channel_broadcast'
+        ? 'Channel: <#' + campaign.targetChannelId + '>\\nPublished: ' + stats.sent + ' · Failed: ' + stats.failed + ' · Uncertain: ' + stats.uncertain
+        : 'Audience: ' + (campaign.recipientIds?.length || 'Not started') + ' · Sent: ' + stats.sent + ' · Failed: ' + stats.failed + ' · Skipped: ' + stats.skipped + ' · Uncertain: ' + stats.uncertain;
       return '**' + campaign.id + '** · ' + String(campaign.status || 'unknown').toUpperCase() +
-        '\nSchedule: ' + formatMassDmDateTime(campaign.scheduledAt) +
-        '\nFormat: ' + (campaign.type === 'embed' ? 'Embed' : 'Text') +
-        '\nAudience: ' + (campaign.recipientIds?.length || 'Not started') +
-        ' · Sent: ' + stats.sent + ' · Failed: ' + stats.failed +
-        ' · Skipped: ' + stats.skipped + ' · Uncertain: ' + stats.uncertain;
+        '\\nSchedule: ' + formatMassDmDateTime(campaign.scheduledAt) +
+        '\\nFormat: ' + (campaign.type === 'embed' ? 'Embed' : 'Text') +
+        '\\n' + destination;
     });
     return sendEphemeral(interaction, lines.join('\n\n').slice(0, 1900));
   }
@@ -609,12 +620,88 @@ async function persistCampaignState(client, guildId, campaign) {
   await saveCampaign(client, guildId, campaign);
 }
 
+async function processChannelBroadcastCampaign(client, guild, campaign) {
+  const channelId = String(campaign.targetChannelId || '');
+  const deliveryKey = channelId || 'missing-channel';
+
+  if (campaign.status === 'scheduled' && Number(campaign.scheduledAt) <= Date.now()) {
+    campaign.startedAt = Date.now();
+    campaign.status = 'sending';
+    campaign.deliveries = {
+      [deliveryKey]: { status: 'attempting', attemptedAt: Date.now() },
+    };
+    await persistCampaignState(client, guild.id, campaign);
+
+    try {
+      if (!channelId) throw new Error('No destination channel was saved for this campaign.');
+      const channel = await guild.channels.fetch(channelId);
+      if (!channel || !channel.isTextBased?.() || typeof channel.send !== 'function') {
+        throw new Error('The destination is not an available text or announcement channel.');
+      }
+      const botMember = guild.members.me || await guild.members.fetchMe();
+      const permissions = channel.permissionsFor(botMember);
+      if (!permissions?.has?.(PermissionFlagsBits.ViewChannel) ||
+          !permissions?.has?.(PermissionFlagsBits.SendMessages) ||
+          !permissions?.has?.(PermissionFlagsBits.MentionEveryone)) {
+        throw new Error('The bot needs View Channel, Send Messages and Mention Everyone permissions in the destination channel.');
+      }
+
+      const message = await channel.send(buildMassBroadcastPayload(campaign));
+      campaign.deliveries[deliveryKey] = {
+        status: 'sent',
+        messageId: message.id,
+        messageUrl: message.url,
+        completedAt: Date.now(),
+      };
+      campaign.publishedMessageId = message.id;
+      campaign.publishedMessageUrl = message.url;
+      campaign.status = 'completed';
+    } catch (error) {
+      campaign.deliveries[deliveryKey] = {
+        status: 'failed',
+        reason: String(error?.message || 'Channel broadcast failed').slice(0, 220),
+        errorCode: error?.code || null,
+        completedAt: Date.now(),
+      };
+      campaign.status = 'completed_with_issues';
+    }
+
+    campaign.completedAt = Date.now();
+    campaign.summary = summarizeMassDmDeliveries(campaign);
+    await persistCampaignState(client, guild.id, campaign);
+    logger.info('Mass broadcast campaign completed:', {
+      guildId: guild.id,
+      campaignId: campaign.id,
+      targetChannelId: channelId,
+      ...campaign.summary,
+    });
+    return;
+  }
+
+  if (campaign.status === 'sending' && campaign.deliveries?.[deliveryKey]?.status === 'attempting') {
+    campaign.deliveries[deliveryKey] = {
+      status: 'uncertain',
+      reason: 'Worker restarted while publishing; verify the channel before creating another campaign.',
+      completedAt: Date.now(),
+    };
+    campaign.status = 'completed_with_issues';
+    campaign.completedAt = Date.now();
+    campaign.summary = summarizeMassDmDeliveries(campaign);
+    await persistCampaignState(client, guild.id, campaign);
+  }
+}
+
 async function processOneCampaign(client, guild, campaign) {
   const lockKey = guild.id + ':' + campaign.id;
   if (activeCampaignRuns.has(lockKey)) return;
   activeCampaignRuns.add(lockKey);
 
   try {
+    if (campaign.deliveryMode === 'channel_broadcast') {
+      await processChannelBroadcastCampaign(client, guild, campaign);
+      return;
+    }
+
     if (campaign.status === 'scheduled' && Number(campaign.scheduledAt) <= Date.now()) {
       const subscribers = await getMassDmSubscribers(client, guild.id);
       campaign.recipientIds = subscribers;
